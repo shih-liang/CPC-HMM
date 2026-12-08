@@ -11,6 +11,7 @@ import numpy as np
 from scipy.stats import false_discovery_control
 
 from summary_statistics import mean_valid, paired_pvalues, step_summary, unit
+from decoding_accuracy import summarize as summarize_accuracy
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = slice(100, 1100)
@@ -146,6 +147,8 @@ def prepare(args):
         )
     participants = len(scores) // 4
     args.output.mkdir(parents=True, exist_ok=False)
+    predictions = np.load(args.predictions, mmap_mode="r")
+    summarize_accuracy(posterior, predictions, args.output)
     # Validate and generate illustrations before the more expensive cohort pass.
     save_examples(scores, posterior, args.examples, args.output)
     chosen, training_counts = select_cpcs(scores, posterior, participants)
@@ -302,6 +305,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scores", type=Path, required=True)
     parser.add_argument("--posterior", type=Path, required=True)
+    parser.add_argument(
+        "--predictions",
+        type=Path,
+        required=True,
+        help="Single-frame CPC30 predictions, evaluation runs × 1000 × 12",
+    )
     parser.add_argument("--output", type=Path, required=True, help="New source-data directory")
     parser.add_argument("--examples", type=Path, default=ROOT / "example_anchors.csv")
     parser.add_argument("--permutations", type=int, default=19999)

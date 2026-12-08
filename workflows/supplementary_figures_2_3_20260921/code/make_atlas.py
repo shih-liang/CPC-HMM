@@ -131,13 +131,6 @@ def ica_hmm():
     assert np.allclose(A.sum(1), 1) and np.isclose(pi.sum(), 1)
     assert np.allclose(cov, cov.transpose(0, 2, 1)) and np.linalg.eigvalsh(cov).min() > 0
     fig = plt.figure(figsize=(7.4, 10.8))
-    fig.text(
-        0.035,
-        0.978,
-        "Supplementary Fig. 2 | ICA50 components and the 12-state HMM",
-        fontsize=10,
-        weight="bold",
-    )
     fig.text(0.035, 0.950, "a  All 50 ICA cortical maps", fontsize=8, weight="bold")
     for k in range(50):
         row, col = divmod(k, 5)
@@ -161,8 +154,8 @@ def ica_hmm():
         "ICA weight / cortical absolute maximum",
         [-1, 0, 1],
     )
-    state_copy = DATA / "state_associated_cortical_maps.npz"
-    state_maps = np.load(state_copy)["state_observed"]
+    state_copy = DATA / "decoded_state_maps.npz"
+    state_maps = np.load(state_copy)["state_reference_all"]
     state_brain = Cortex(np.load(DATA / "surfaces_and_eigenmodes.npz"))
     fig.text(0.035, 0.540, "b  State-associated cortical activity", fontsize=8, weight="bold")
     for k in range(12):
@@ -222,12 +215,6 @@ def ica_hmm():
         ax.tick_params(length=1.5, pad=1, labelsize=4.6)
         ax.set_title(f"State {k + 1}", fontsize=6.5, pad=3)
     bar(fig, [0.82, 0.269, 0.145, 0.006], "RdBu_r", -2.5, 2.5, "Covariance", [-2.5, 0, 2.5])
-    fig.text(
-        0.035,
-        0.014,
-        "Covariance axes: ICA components 1–50. All states retain the reference-HMM numbering.",
-        fontsize=6,
-    )
     np.savetxt(
         DATA / "HMM_state_means.csv",
         mu,

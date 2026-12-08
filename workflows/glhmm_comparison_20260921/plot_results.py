@@ -57,13 +57,7 @@ ax[1].set_title("b  Six-fit unanimous frames", loc="left", fontsize=10)
 ax[2].set_title("c  Native GLHMM convergence", loc="left", fontsize=10)
 ax[2].set_xlabel("Training iteration")
 ax[2].set_ylabel("Free energy minus final value")
-fig.text(
-    0.02,
-    0.02,
-    "100 participants · 200,000 held-out frames · Training-derived state matching · Bars in a: mean ± SD across fit pairs",
-    fontsize=8,
-)
-fig.tight_layout(rect=(0, 0.06, 1, 1))
-fig.savefig(P / "glhmm_comparison.png", dpi=200)
-fig.savefig(P / "glhmm_comparison.pdf")
+fig.tight_layout()
+fig.savefig(P / "glhmm_comparison.png", dpi=200, bbox_inches="tight", pad_inches=0.08)
+fig.savefig(P / "glhmm_comparison.pdf", bbox_inches="tight", pad_inches=0.08)
 plt.close(fig)

@@ -141,114 +141,27 @@ fig.legend(
     markerscale=0.7,
 )
 
-heading(136, 3, "c", "Changes in CPC\ncoefficients")
-inputs = np.load(source_dir / "displacement_plot_inputs.npz")
-with (source_dir / "violin_statistics.csv").open() as handle:
-    rows = {row["condition"]: row for row in csv.DictReader(handle)}
-violin_stats = [
-    {key: float(value) for key, value in rows[name].items() if key != "condition"}
-    for name in ["nontransition", "transition"]
-]
-means = np.array([row["mean"] for row in violin_stats])
-intervals = np.array([row["intervals"] for row in violin_stats])
-# Each participant contributes a unit-area density in each condition.
-# Exact histograms include every eligible edge; common Gaussian smoothing SD 0.30 a.u.
-edges = inputs["bin_edges"]
-centres = (edges[:-1] + edges[1:]) / 2
-histograms = inputs["participant_histograms"]
-assert histograms.ndim == 3 and histograms.shape[1] == 2
-np.testing.assert_array_equal(histograms.sum(axis=(0, 2)), intervals)
-kernel = np.exp(-0.5 * (np.arange(-7, 8) / 1.5) ** 2)
-kernel /= kernel.sum()
-densities = []
-for j in range(2):
-    counts = histograms[:, j].sum(1)
-    valid = counts > 0
-    density = np.zeros(len(centres))
-    if valid.any():
-        density = np.convolve(
-            (histograms[valid, j] / counts[valid, None]).mean(0) / 0.2, kernel, mode="same"
-        )
-        density /= np.trapezoid(density, centres)
-    densities.append(density)
-densities = np.array(densities)
-np.testing.assert_allclose(np.trapezoid(densities, centres, axis=1), intervals > 0)
-a = ax(143, 16, 32, 38)
-width = 0.36 * densities / densities.max()
-boxes = []
-positions = []
-for j, color in enumerate([blue, orange]):
-    row = violin_stats[j]
-    if row["intervals"] == 0:
-        continue
-    inside = (centres > row["minimum"]) & (centres < row["maximum"])
-    observed = np.r_[row["minimum"], centres[inside], row["maximum"]]
-    body = np.r_[0, width[j, inside], 0]
-    a.fill_betweenx(observed, j - body, j + body, color=color, alpha=0.45, lw=0.8, edgecolor=color)
-    boxes.append(
-        dict(
-            q1=row["q25"],
-            med=row["median"],
-            q3=row["q75"],
-            whislo=row["whisker_low"],
-            whishi=row["whisker_high"],
-            fliers=[],
-        )
-    )
-    positions.append(j)
-    # Offset the mean horizontally so that it cannot obscure the median line.
-    a.plot(
-        j + 0.20,
-        means[j],
-        marker="D",
-        ls="",
-        color="black",
-        ms=4,
-        markeredgecolor="white",
-        markeredgewidth=0.5,
-        zorder=5,
-    )
-a.bxp(
-    boxes,
-    positions=positions,
-    widths=0.16,
-    showfliers=False,
-    showmeans=False,
-    patch_artist=True,
-    manage_ticks=False,
-    zorder=3,
-    boxprops=dict(facecolor="white", edgecolor="black", linewidth=0.8),
-    medianprops=dict(color="black", linewidth=1.2),
-    whiskerprops=dict(color="black", linewidth=0.8),
-    capprops=dict(color="black", linewidth=0.8),
-)
-ymax = max(10.0, 10 * np.ceil(float(np.nanmax([row["maximum"] for row in violin_stats])) / 10))
+heading(136, 3, "c", "Decoding near\nstate transitions")
+with (source_dir / "transition_distance_accuracy.csv").open() as handle:
+    near = list(csv.DictReader(handle))
+x = np.array([float(r["lag_seconds"]) for r in near])
+y = np.array([float(r["mean"]) * 100 for r in near])
+sd = np.array([float(r["sd"]) * 100 for r in near])
+a = ax(143, 17, 32, 38)
+a.fill_between(x, y - sd, y + sd, color=blue, alpha=0.18, linewidth=0)
+a.plot(x, y, "o-", color=blue, ms=1.8, lw=1)
+a.axvline(0, color="black", lw=0.6, ls=":")
 a.set(
-    xticks=[0, 1],
-    xticklabels=["No state\ntransition", "State\ntransition"],
-    xlim=(-0.55, 1.55),
-    ylim=(0, ymax),
-    ylabel="Difference between frames (a.u.)",
+    xlim=(-7.2, 7.2),
+    ylim=(0, 100),
+    xticks=[-7.2, 0, 7.2],
+    yticks=[0, 25, 50, 75, 100],
+    xlabel="Time from nearest\nstate transition (s)",
+    ylabel="Decoding accuracy (%)",
 )
-a.locator_params(axis="y", nbins=5)
-a.tick_params(axis="x", length=0, pad=3, labelsize=6)
-a.set_ylabel("Difference between frames (a.u.)", fontsize=6, labelpad=1)
-violin_handles = [
-    Line2D([], [], marker="D", ls="", color="black", markersize=3, label="Mean"),
-    Line2D([], [], color="black", lw=1.2, label="Median"),
-    Patch(facecolor="white", edgecolor="black", linewidth=0.8, label="25–75%"),
-]
-fig.legend(
-    handles=violin_handles,
-    loc="center",
-    bbox_to_anchor=(159 / W, 1 - 66 / H),
-    frameon=False,
-    ncol=1,
-    fontsize=5.5,
-    handlelength=1.2,
-    handletextpad=0.4,
-    labelspacing=0.3,
-)
+a.xaxis.label.set_size(6)
+a.yaxis.label.set_size(6)
+a.tick_params(labelsize=5.5)
 
 keys = paired["transition_keys"]
 assert len(keys) == 132

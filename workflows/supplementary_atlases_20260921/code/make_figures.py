@@ -112,7 +112,12 @@ def bar(fig, rect, cmap, lo, hi, label, ticks, labels=None):
 
 def save(fig, name):
     for ext in ["pdf", "svg", "png"]:
-        fig.savefig(ROOT / f"{name}.{ext}", dpi=450 if ext != "png" else 220)
+        fig.savefig(
+            ROOT / f"{name}.{ext}",
+            dpi=450 if ext != "png" else 220,
+            bbox_inches="tight",
+            pad_inches=0.08,
+        )
     plt.close(fig)
     print("SAVED", name, flush=True)
 
@@ -126,19 +131,6 @@ def cpc():
     assert np.array_equal(indices, b["vertex_indices"])
     variance = 100 * b["eigenvalues"][:30] / b["eigenvalues"].sum()
     fig = plt.figure(figsize=(7.4, 9.5))
-    fig.text(
-        0.035,
-        0.977,
-        "Supplementary Fig. 1 | Spatial amplitude and phase of CPC1–30",
-        fontsize=10,
-        weight="bold",
-    )
-    fig.text(
-        0.035,
-        0.955,
-        f"REST1 LR basis · {len(indices):,} cortical vertices · first 30 CPCs retain {variance.sum():.1f}% of analytic variance",
-        fontsize=6.7,
-    )
     for k in range(30):
         row, col = divmod(k, 3)
         x = 0.035 + col * 0.326
@@ -169,12 +161,6 @@ def cpc():
         "Spatial phase",
         [-np.pi, 0, np.pi],
         ["−π", "0", "π"],
-    )
-    fig.text(
-        0.035,
-        0.014,
-        "Each row: L lateral, L medial, R medial, R lateral. Percentages: individual training variance.",
-        fontsize=6,
     )
     np.savetxt(
         DATA / "CPC30_training_variance.csv",

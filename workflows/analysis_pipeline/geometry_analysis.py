@@ -1,4 +1,4 @@
-"""Project complex spatial patterns onto nested geometric subspaces.
+"""Project the real and imaginary spatial maps separately onto real geometric bases.
 
 Reads archived basis/geometry inputs and writes energy summaries; executes on import.
 """
@@ -38,8 +38,10 @@ for measure, w in [("vertex", np.ones(len(c))), ("area", weights)]:
         root = np.sqrt(w[offset : offset + n])
         q, _ = np.linalg.qr(root[:, None] * E, mode="reduced")
         z = root[:, None] * c[offset : offset + n]
-        coef = q.T @ z
-        incr += abs(coef) ** 2
+        coefficient_real = q.T @ z.real
+        coefficient_imag = q.T @ z.imag
+        coef = coefficient_real + 1j * coefficient_imag
+        incr += coefficient_real**2 + coefficient_imag**2
         G = E.T @ (w[offset : offset + n, None] * E)
         norm = G / np.sqrt(np.diag(G)[:, None] * np.diag(G)[None, :])
         gram[measure + "_" + h] = {
@@ -99,7 +101,7 @@ pd.DataFrame(travel).to_csv(P / "results/cpca_component_properties.csv", index=F
     json.dumps(
         {
             "basis_gram": gram,
-            "reconstruction": "Nested QR projections into the first M supplied eigenmodes separately per hemisphere. Fractions are incremental projection energy, not squared coefficients in a presumed Euclidean-orthogonal basis. Area sensitivity uses lumped fsaverage4 pial vertex areas, not the unavailable original FEM mass matrix.",
+            "reconstruction": "Real QR projections of each CPC real and imaginary spatial map, separately per hemisphere; no temporal Hilbert transform is applied in this spatial expansion. Fractions are incremental projection energy, not squared coefficients in a presumed Euclidean-orthogonal basis. Area sensitivity uses lumped fsaverage4 pial vertex areas, not the unavailable original FEM mass matrix.",
             "phase": "Amplitude-product-weighted cosine of original minus reconstructed complex spatial phase; global CPCA phase is fixed consistently.",
             "quadrature": "Smaller/larger singular value of spatial [real, imaginary] matrix. Zero indicates a standing pattern, one balanced quadrature. Nonzero ratio alone does not prove spatial propagation or neural causality.",
             "spatial_convention": "Rows of the spatial reconstruction are conjugated covariance eigenvectors, since temporal scores are Z times U and reconstruction is scores times U conjugate transpose.",

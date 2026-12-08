@@ -14,6 +14,7 @@ parser.add_argument(
     "--implementation", type=Path, default=Path(__file__).with_name("direct_decoding.py")
 )
 parser.add_argument("--device", default="cuda:1")
+parser.add_argument("--conditions", default="geo15,geo50,geo100,geo150,geo200")
 args = parser.parse_args()
 spec = importlib.util.spec_from_file_location("decoding", args.implementation)
 base = importlib.util.module_from_spec(spec)
@@ -22,21 +23,27 @@ torch.set_num_threads(4)
 torch.set_float32_matmul_precision("high")
 alpha = np.load(base.SOURCE / "data/hmm_alpha_robust_seed2.npy", mmap_mode="r")
 Y = torch.from_numpy(np.array(alpha).reshape(-1, base.STATES)).to(args.device)
-lags = torch.arange(-49, 1, device=args.device)
 rows = []
-for name in base.CONDITIONS:
+for name in args.conditions.split(","):
     complete = json.loads((args.output / name / "complete.json").read_text())
     assert complete["status"] == "PASS"
     ck = torch.load(args.output / name / "selected.pt", weights_only=True, map_location=args.device)
+    window_frames = int(ck["window_frames"])
+    assert ck["window_lags"] == list(range(1 - window_frames, 1))
+    assert ck["input_slots"] == base.F
+    assert ck["feature_type"] == "real_geometric" and ck["imaginary_features"] == 0
+    assert ck["state_dict"]["net.0.weight"].shape == (128, base.F * window_frames)
+    lags = torch.arange(1 - window_frames, 1, device=args.device)
     X, width, mean, sd = base.load_features(name, args.output, args.device)
     mean_error = float(abs(mean - ck["feature_mean"].cpu().numpy()).max())
     std_error = float(abs(sd - ck["feature_std"].cpu().numpy()).max())
     assert max(mean_error, std_error) < 1e-7
-    model = base.Decoder().to(args.device)
+    model = base.Decoder(window_frames).to(args.device)
     model.load_state_dict(ck["state_dict"])
     model.eval()
     result = dict(
         condition=name,
+        window_frames=window_frames,
         normalization_mean_max_error=mean_error,
         normalization_std_max_error=std_error,
     )
@@ -51,9 +58,8 @@ for name in base.CONDITIONS:
                 if width == 400:
                     x = v.reshape(len(ix), -1)
                 else:
-                    z = torch.zeros((len(ix), base.W, base.F), device=args.device)
+                    z = torch.zeros((len(ix), window_frames, base.F), device=args.device)
                     z[..., :width] = v[..., :width]
-                    z[..., 400 : 400 + width] = v[..., width:]
                     x = z.reshape(len(ix), -1)
                 p = torch.softmax(model(x), 1)
                 y = Y[ix]
@@ -68,4 +74,5 @@ for name in base.CONDITIONS:
     del X, model, ck, x, v
     gc.collect()
     torch.cuda.empty_cache()
+(args.output / "export").mkdir(exist_ok=True)
 base.write_csv(args.output / "export" / "training_validation_replay.csv", rows)

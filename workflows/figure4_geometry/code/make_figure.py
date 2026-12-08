@@ -1,4 +1,4 @@
-"""Figure 4: cortical geometry, activity retention and matched state decoding."""
+"""Figure 4: real geometric projections, CPC reconstruction and state decoding."""
 
 import os  # Public release: configurable data roots.
 from pathlib import Path
@@ -56,8 +56,6 @@ def prepare_inputs(root, source):
     entries = [
         ("figure_data/surfaces_and_eigenmodes.npz", "surfaces_and_eigenmodes.npz"),
         ("figure_data/cpca_basis_REST1_LR.npz", "cpca_basis_REST1_LR.npz"),
-        ("figure_data/geometry_incremental_energy.npz", "geometry_incremental_energy.npz"),
-        ("source_data/Figure2_geometry_summary.csv", "original_geometry_summary.csv"),
     ]
     inputs = [
         (source / relative if source else data / name, data / name) for relative, name in entries
@@ -135,26 +133,30 @@ def retain_vectors(fig):
 
 
 def main(root, source):
+    validation_path = root / "source_data/consensus_validation.json"
+    if not validation_path.is_file():
+        raise ValueError(
+            "Figure 4 requires single-frame consensus_validation.json; regenerate its inputs."
+        )
+    decoding_validation = json.loads(validation_path.read_text())
+    if (
+        decoding_validation.get("window_frames") != 1
+        or decoding_validation.get("window_lags") != [0]
+        or decoding_validation.get("selection_rule") != "all_mse"
+        or decoding_validation.get("feature_type") != "real_geometric"
+        or decoding_validation.get("imaginary_features") != 0
+    ):
+        raise ValueError("Figure 4 requires real-only, one-frame decoding selected by all_mse.")
     data = prepare_inputs(root, source)
     surface = np.load(data / "surfaces_and_eigenmodes.npz")
     basis = np.load(data / "cpca_basis_REST1_LR.npz")
-    increment = np.load(data / "geometry_incremental_energy.npz")["vertex"][:, :30]
+    increment = np.load(data / "geometry_incremental_energy_real.npz")["vertex"][:, :30]
     cumulative = increment.cumsum(axis=0)
     mean = cumulative.mean(axis=1)
     assert increment.shape == (200, 30) and np.all(increment >= 0)
     assert np.all(cumulative <= 1 + 1e-7)
-    with (data / "original_geometry_summary.csv").open() as f:
-        for row in csv.DictReader(f):
-            assert (
-                abs(
-                    mean[int(row["modes_per_hemisphere"]) - 1]
-                    - float(row["unweighted_mean_captured_energy"])
-                )
-                < 1e-12
-            )
-
-    # Validate the archived result against the supplied maps and a fresh QR projection.
-    # The repeated extended CPCA eigendecomposition differs from the archived basis at rounding precision.
+    # Verify real phase-snapshot energy by separately projecting the two real maps.
+    # This spatial operation does not apply a temporal Hilbert transform.
     psi = basis["complex_vectors"][:, :30].conj().astype(np.complex128)
     direct = np.zeros_like(increment)
     grams, qr_errors, offset = {}, {}, 0
@@ -162,7 +164,9 @@ def main(root, source):
         E = surface[hemi + "_eigenmodes"]
         assert E.shape[1] == 200
         Q, _ = np.linalg.qr(E, mode="reduced")
-        direct += abs(Q.T @ psi[offset : offset + len(E)]) ** 2
+        real_coeff = Q.T @ psi[offset : offset + len(E)].real
+        imaginary_coeff = Q.T @ psi[offset : offset + len(E)].imag
+        direct += real_coeff**2 + imaginary_coeff**2
         G = E.T @ E
         norm = G / np.sqrt(np.outer(np.diag(G), np.diag(G)))
         grams[hemi] = float(abs(norm - np.eye(200)).max())
@@ -226,49 +230,27 @@ def main(root, source):
         ],
     )
 
-    with (data / "geometry_activity_retention.csv").open() as f:
-        activity = list(csv.DictReader(f))
-    activity_summary = json.loads((data / "geometry_activity_summary.json").read_text())
-    assert activity_summary["status"] == "PASS"
-    assert np.array_equal([int(row["CPCs"]) for row in activity], np.arange(1, 201))
-    with (data / "cpca_cortical_variance.csv").open() as f:
-        cortical_activity = np.array(
-            [float(row["cortical_activity_variance_fraction"]) for row in csv.DictReader(f)]
-        )
-    with (data / "geometry_cortical_variance.csv").open() as f:
-        geometry_cortical = np.array(
-            [float(row["cortical_activity_variance_fraction"]) for row in csv.DictReader(f)]
-        )
-    assert cortical_activity.shape == (400,) and geometry_cortical.shape == (200,)
-    assert np.allclose(
-        cortical_activity[:50],
-        basis["eigenvalues"][:50].cumsum() / basis["eigenvalues"].sum(),
-        atol=1e-5,
-    )
-    assert np.all(cortical_activity[1::2] >= geometry_cortical - 1e-5)
+    cpc_curve = data / "cpca_real_activity_extended.csv"
+    if not cpc_curve.is_file():
+        cpc_curve = data / "cpca_real_activity.csv"
+    with cpc_curve.open() as f:
+        cpc_activity_rows = list(csv.DictReader(f))
+    with (data / "geometry_real_activity.csv").open() as f:
+        geo_activity_rows = list(csv.DictReader(f))
+    cortical_activity = np.array([float(row["residual_r2"]) for row in cpc_activity_rows])
+    geometry_cortical = np.array([float(row["residual_r2"]) for row in geo_activity_rows])
+    cpc_counts = np.array([int(row["CPCs"]) for row in cpc_activity_rows])
+    geo_mode_counts = np.array([2 * int(row["modes_per_hemisphere"]) for row in geo_activity_rows])
+    assert np.array_equal(cpc_counts, np.arange(1, len(cpc_counts) + 1))
+    assert np.array_equal(geo_mode_counts, 2 * np.arange(1, 201))
+    assert np.isfinite(cortical_activity).all() and np.isfinite(geometry_cortical).all()
     with (data / "direct_decoding_summary.csv").open() as f:
         decoding = {row["condition"]: row for row in csv.DictReader(f)}
     assert list(decoding) == ["geo15", "geo50", "geo100", "geo150", "geo200"]
-    decoding_validation = json.loads((data / "consensus_validation.json").read_text())
     assert decoding_validation["status"] == "PASS"
-    assert decoding_validation["source_fingerprints_unchanged"]
+    assert decoding_validation["reconstructed_consensus_matches_saved"]
     # Close the space left by the removed schematic, preserving panel dimensions.
     fig = plt.figure(figsize=(7.4, 8.28))
-    fig.text(
-        0.07,
-        0.971739,
-        "Cortical geometry and network-state information",
-        fontsize=10.6,
-        fontweight="bold",
-        color=DARK,
-    )
-    fig.text(
-        0.07,
-        0.950000,
-        "CPC spatial composition  |  Activity variance  |  Six-HMM common states",
-        fontsize=7,
-        color=GREY,
-    )
 
     # a: cortical surfaces and representative geometric eigenmodes.
     fig.text(
@@ -429,23 +411,27 @@ def main(root, source):
     )
     ax = fig.add_axes([0.095, 0.096739, 0.374, 0.164130])
     orange = "#B57036"
-    ax.plot(np.arange(1, 401), 100 * cortical_activity, color=BLUE, lw=1.8, label="CPCs", zorder=4)
+    ax.plot(cpc_counts, 100 * cortical_activity, color=BLUE, lw=1.8, label="CPCs", zorder=4)
     ax.plot(
-        2 * np.arange(1, 201),
+        geo_mode_counts,
         100 * geometry_cortical,
         color=orange,
         lw=1.5,
         label="Geometric modes",
     )
-    matched_M = activity_summary["CPCA30_vs_geometry200"][
-        "geometry_modes_per_hemisphere_to_match_CPC30"
-    ]
+    # Count each CPC once; geometric modes are counted across both hemispheres.
+    # Both curves reconstruct the same observed real BOLD field.
     target = 100 * cortical_activity[29]
-    ax.plot([30, 2 * matched_M], [target, target], ls="--", lw=0.8, color=GREY, zorder=2)
+    matched = np.flatnonzero(100 * geometry_cortical >= target)
+    if not len(matched):
+        raise ValueError("The geometric curve does not reach the CPC30 level")
+    match_index = int(matched[0])
+    match_count = int(geo_mode_counts[match_index])
+    ax.plot([30, match_count], [target, target], ls="--", lw=0.8, color=GREY, zorder=2)
     ax.scatter([30], [target], s=18, color=BLUE, zorder=5)
     ax.scatter(
-        [2 * matched_M, 400],
-        100 * geometry_cortical[[matched_M - 1, -1]],
+        [match_count, geo_mode_counts[-1]],
+        100 * geometry_cortical[[match_index, -1]],
         s=18,
         color=orange,
         zorder=5,
@@ -460,8 +446,8 @@ def main(root, source):
         arrowprops=dict(arrowstyle="-", color=BLUE, lw=0.6),
     )
     ax.annotate(
-        f"{2 * matched_M} geometric\ncoefficients",
-        (2 * matched_M, target),
+        f"{match_count} geometric\nmodes",
+        (match_count, target),
         xytext=(6, -24),
         textcoords="offset points",
         fontsize=5.9,
@@ -470,12 +456,12 @@ def main(root, source):
     )
     ax.annotate(
         f"{100 * geometry_cortical[-1]:.1f}%",
-        (400, 100 * geometry_cortical[-1]),
+        (geo_mode_counts[-1], 100 * geometry_cortical[-1]),
         xytext=(-5, -17),
-        ha="right",
         textcoords="offset points",
         fontsize=6.1,
         color=orange,
+        ha="right",
     )
     ax.set(
         xlim=(0, 407),
@@ -483,6 +469,7 @@ def main(root, source):
         xticks=[0, 100, 200, 300, 400],
         yticks=[0, 25, 50, 75, 100],
         ylabel="Cortical activity variance (%)",
+        xlabel="Number of components",
     )
     ax.tick_params(length=2)
     ax.legend(fontsize=5.4, frameon=False, loc="upper right")
@@ -494,7 +481,7 @@ def main(root, source):
     ax = fig.add_axes([0.595, 0.096739, 0.355, 0.164130])
     geo_rows = list(decoding.values())
     ax.errorbar(
-        [int(row["complex_coordinates"]) for row in geo_rows],
+        [2 * int(row["modes_per_hemisphere"]) for row in geo_rows],
         [100 * float(row["accuracy_mean"]) for row in geo_rows],
         yerr=[100 * float(row["accuracy_sd"]) for row in geo_rows],
         fmt="o-",
@@ -506,7 +493,7 @@ def main(root, source):
         label="Geometric modes",
     )
     for row in geo_rows:
-        count = int(row["complex_coordinates"])
+        count = 2 * int(row["modes_per_hemisphere"])
         ax.annotate(
             f"{100 * float(row['accuracy_mean']):.1f}%",
             (count, 100 * (float(row["accuracy_mean"]) + float(row["accuracy_sd"]))),
@@ -522,31 +509,17 @@ def main(root, source):
         xticks=[30, 100, 200, 300, 400],
         yticks=[40, 50, 60, 70, 80, 90],
         ylabel="State decoding accuracy (%)",
+        xlabel="Geometric modes (both hemispheres)",
     )
     ax.tick_params(length=2)
     handles, labels = ax.get_legend_handles_labels()
     ax.legend(handles[::-1], labels[::-1], fontsize=5.4, frameon=False, loc="lower right")
-    fig.text(
-        0.535, 0.050000, "Complex coordinates per frame (both hemispheres)", ha="center", fontsize=7
-    )
-    fig.text(
-        0.07,
-        0.026087,
-        f"e, Six-HMM unanimous frames: {int(geo_rows[0]['frames']):,} ({100 * float(geo_rows[0]['coverage']):.2f}%). REST2 LR + RL; 50-frame windows.",
-        fontsize=5.8,
-        color=GREY,
-    )
-    fig.text(
-        0.07,
-        0.009783,
-        f"Mean ± SD across {int(geo_rows[0]['participants']):,} participants with support. d, REST1_LR covariance.",
-        fontsize=5.8,
-        color=GREY,
-    )
 
     retain_vectors(fig)
     for ext in ["pdf", "svg", "png"]:
-        fig.savefig(root / f"Figure_4_geometric_basis.{ext}", dpi=300)
+        fig.savefig(
+            root / f"Figure_4_geometric_basis.{ext}", dpi=300, bbox_inches="tight", pad_inches=0.08
+        )
     # Inspect text boxes to catch cropped labels before PDF review.
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()

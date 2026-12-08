@@ -1,27 +1,17 @@
-# Figure 4 correction: six-HMM unanimous network states
+# Figure 4: six-HMM common-state evaluation
 
-Specified 2026-09-18 before calculating the corrected geometric-decoder accuracies.
+## Target
 
-## Target and scope
+Use reference `robust_seed2` and `consensus_seed5` from BASE, and `robust`, `consensus_seed3`, `consensus_seed4`, `consensus_seed6` from REV. Match states only with REST1_LR posterior correlations. A test frame is eligible when all six aligned hard labels agree; neither decoder output nor a confidence threshold determines eligibility.
 
-- Use the existing updated six-fit definition from `revision_20260910`, with fit tags `robust_seed2`, `robust`, `consensus_seed3`, `consensus_seed4`, `consensus_seed5`, `consensus_seed6`.
-- Reuse the existing state permutations derived only from REST1_LR posterior correlations. After alignment, a frame is included only when all six hard labels are identical. Use that common label as the decoding target. Do not use majority voting, confidence thresholds, the acquisition-fit control, or decoder predictions to determine eligibility.
-- Rebuild this mask from the six posterior arrays and require exact equality with the archived `updated_consensus_masks.npz` fits6 mask and scan order. The number of selected frames is computed from the current fits.
-- Use both REST2 acquisitions, frames 100:1100, for all 1,003 participants. All four geometric representations use exactly the same selected frames and labels.
-- Reuse saved predictions for geometry15, geometry50, geometry57 and geometry200 per hemisphere (30,100,114,400 bilateral complex coordinates). Model fitting and validation remain unchanged. This matches the existing consensus analysis, which selects the evaluation frames rather than retraining the decoder on consensus frames.
-- Plot only geometric decoding results in Figure 4d. CPC30 decoding belongs in Figure 2. Re-evaluate the archived CPC30 predictions only as a reproducibility check of the existing six-fit target definition; do not plot that benchmark.
+Rebuild the mask from current posterior arrays and require equality with the saved `updated_consensus_masks.npz` fits6 mask and scan order. Evaluate all five geometric conditions and CPC30 on identical REST2_LR/RL frames 100:1100. Frame counts are measured, not prescribed.
 
-## Estimands and uncertainty
+## Statistics
 
-- Per-run accuracy is the number of correct common-state predictions divided by the number of six-fit unanimous frames in that run. Average the two run accuracies within each participant, then report the participant mean and SD. This is the figure's point and error bar, consistent with the previous Figure 4 display.
-- Report pooled correct/selected-frame accuracy separately. With variable agreement coverage, it need not equal the participant mean. Preserve this distinction when reporting CPC30 accuracy.
-- Use 2,000 participant bootstrap resamples with seed 20260918, keeping each participant's two runs together. Provide intervals for both participant-mean and pooled accuracy. Report aggregate state support and per-state recall.
-- Require nonzero selected support in every run, as established by the initial mask audit (minimum 76 frames per run). If this check fails, stop and report the discrepancy.
-- No frame-level inferential tests. These intervals do not incorporate family dependence or refitting uncertainty. Agreement-conditioned accuracy is not an all-frame estimate.
+For each run, divide correctly decoded common-state frames by supported frames. Average available run accuracies within each participant and report the participant mean and SD. A run without common frames is undefined; unsupported participants are omitted and their counts recorded. Pooled accuracy weights frames rather than participants and is reported separately. Participant bootstrap intervals retain both runs together and exclude model-refitting/family uncertainty.
 
-## Preservation and checks
+## Inputs and checks
 
-- Keep all prior models, predictions, HMM fits, masks and figure archives read only. Write new results to `/configure/HCP_DERIVATIVES/wave_geometry_consensus_20260918_01`.
-- Require finite normalized predictions, exact scan ordering and agreement with the mask generated from the current fits. Compute consensus support and CPC30 accuracy without a predetermined target value.
-- Reproduce the four geometric all-frame accuracies from saved predictions to confirm they are the same models used in the preceding figure.
-- Record input fingerprints before and after evaluation. Only aggregate scalar tables and validation metadata are exported locally; masks, posteriors, predictions and participant metrics remain on the server.
+Pass the single-frame geometry result directory, CPC30 predictions and its checkpoint explicitly. Window metadata must specify one frame, lag zero and all-frame validation-MSE selection. Verify prediction dimensions, normalization, ordering and source stability. Single-frame decoding is retrospective reconstruction of the same time point. Keep prior temporal-window results separate; do not mix them into the current figure.
+
+Geometry checkpoints must record `feature_type=real_geometric`, `imaginary_features=0` and `real_coordinates`. CPC30 is a separate analytic reference with 60 active real features.

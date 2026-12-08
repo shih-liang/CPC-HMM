@@ -9,7 +9,12 @@ ROOT = src.ROOT
 
 def save(fig, name):
     for ext in ("pdf", "svg", "png"):
-        fig.savefig(ROOT / f"{name}.{ext}", dpi=300 if ext != "png" else 220)
+        fig.savefig(
+            ROOT / f"{name}.{ext}",
+            dpi=300 if ext != "png" else 220,
+            bbox_inches="tight",
+            pad_inches=0.08,
+        )
     plt.close(fig)
     print("SAVED", name, flush=True)
 
@@ -33,17 +38,10 @@ def combined():
         a.remove()
     for t in it + st:
         t.remove()
-    fig.text(
-        0.065,
-        0.973,
-        "Supplementary Fig. 3 | CPC correspondence with ICA networks and HMM states",
-        fontsize=9.3,
-        weight="bold",
-    )
-    src.panel(fig, 0.065, 0.936, "a  Individual CPC–ICA correspondence")
+    src.panel(fig, 0.065, 0.936, "a  Single-frame CPC–ICA correspondence")
     ia[0].set_position([0.075, 0.709, 0.82, 0.212])
     ia[1].set_position([0.92, 0.719, 0.013, 0.192])
-    src.panel(fig, 0.065, 0.650, "b  Observed and estimated ICA activity")
+    src.panel(fig, 0.065, 0.650, "b  ICA activity from single-frame CPC30")
     for j, a in enumerate(ia[3:6]):
         a.set_position([0.075, 0.583 - j * 0.061, 0.49, 0.044])
     src.panel(fig, 0.64, 0.650, "c  ICA functional connectivity")
@@ -51,7 +49,7 @@ def combined():
         a.set_position([0.655 + j * 0.185, 0.482, 0.14, 0.13])
     ia[8].set_position([0.69, 0.460, 0.24, 0.007])
     fig.text(0.655, 0.414, it[5].get_text(), fontsize=6.3)
-    src.panel(fig, 0.065, 0.386, "d  Observed and CPC30-reconstructed state maps")
+    src.panel(fig, 0.065, 0.386, "d  HMM and CPC-decoded state maps")
     # Transform all cortex rectangles from their original rows to a compact four-row grid.
     for s in range(12):
         row, col = divmod(s, 3)
@@ -59,19 +57,13 @@ def combined():
         x = 0.065 + col * 0.218
         fig.text(x, newy, f"State {s + 1}", fontsize=6.5, weight="bold")
         for j in range(2):
-            fig.text(x, newy - 0.014 - j * 0.024, ["O", "C"][j], fontsize=5.3, va="center")
+            fig.text(x, newy - 0.014 - j * 0.024, ["H", "C"][j], fontsize=5.3, va="center")
             for a in sa[4 + s * 8 + j * 4 : 4 + s * 8 + j * 4 + 4]:
                 p = a.get_position(original=True)
                 a.set_position([p.x0, newy - 0.027 - j * 0.024, p.width, 0.024])
-    src.panel(fig, 0.747, 0.386, "e  Spatial correspondence")
+    src.panel(fig, 0.747, 0.386, "e  Spatial agreement")
     sa[100].set_position([0.79, 0.099, 0.165, 0.263])
     sa[101].set_position([0.245, 0.053, 0.28, 0.007])
-    fig.text(
-        0.065,
-        0.015,
-        "REST2 LR + RL · n = 1,003 · O: observed; C: CPC30 · error bars: participant SD",
-        fontsize=6,
-    )
     save(fig, "Supplementary_Figure_3_CPC_correspondence")
 
 

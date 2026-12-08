@@ -64,9 +64,5 @@ for ax, key, title, scale in zip(
         if scale == 100
         else ("Correlation" if key.endswith("correlation") else "ARI")
     )
-f.suptitle(
-    "100 participants · matched initialization · batch EM and Variational Bayes updates",
-    fontsize=10,
-)
-f.savefig(P / "pilot_comparison.pdf")
-f.savefig(P / "pilot_comparison.png", dpi=220)
+f.savefig(P / "pilot_comparison.pdf", bbox_inches="tight", pad_inches=0.08)
+f.savefig(P / "pilot_comparison.png", dpi=220, bbox_inches="tight", pad_inches=0.08)

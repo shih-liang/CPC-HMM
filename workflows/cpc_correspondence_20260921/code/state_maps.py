@@ -1,13 +1,16 @@
-"""Generate the state-map panels of Supplementary Figure 3.
+"""Compare observed BOLD maps grouped by HMM and single-frame CPC labels.
 
-Uses the state-map calculations from the original correspondence analysis;
-no transition-control inputs are needed for these panels.
+The observations are identical; only the state assignments differ. Spatial
+comparisons require both assignments to occur in a run/state. Neither correct
+classification nor agreement between HMM initializations selects these frames.
 """
 
 import argparse
 import csv
 from pathlib import Path
+
 import numpy as np
+from scipy.signal import hilbert
 
 
 def mean_valid(a, axis=0):
@@ -15,144 +18,181 @@ def mean_valid(a, axis=0):
     valid = np.isfinite(a)
     n = valid.sum(axis)
     return np.divide(
-        np.where(valid, a, 0).sum(axis),
-        n,
-        out=np.full(np.shape(n), np.nan, dtype=np.result_type(a.dtype, float)),
-        where=n > 0,
+        np.where(valid, a, 0).sum(axis), n, out=np.full(np.shape(n), np.nan), where=n > 0
     )
 
 
-def rows_mean(x, label, n=144):
-    counts = np.bincount(label, minlength=n)
-    sums = np.zeros((n, x.shape[1]), dtype=np.result_type(x.dtype, float))
-    np.add.at(sums, label, x)
+def grouped_maps(x, labels, states=12):
+    counts = np.bincount(labels, minlength=states)
+    sums = np.zeros((states, x.shape[1]), dtype=float)
+    np.add.at(sums, labels, x)
     return np.divide(
         sums, counts[:, None], out=np.full_like(sums, np.nan), where=counts[:, None] > 0
     ), counts
 
 
-def real_coordinates(c):
-    """Concatenate real then imaginary coefficients along the last axis."""
-    return np.concatenate([c.real, c.imag], axis=-1)
+def spatial_metrics(observed, decoded):
+    """Pearson r across vertices and R-squared with a zero-activity baseline."""
+    h, c = observed - observed.mean(), decoded - decoded.mean()
+    denominator = np.linalg.norm(h) * np.linalg.norm(c)
+    energy = observed @ observed
+    r = float(h @ c / denominator) if denominator > 0 else np.nan
+    r2 = float(1 - np.sum((decoded - observed) ** 2) / energy) if energy > 0 else np.nan
+    return r, r2
 
 
-def metrics(observed, coordinates, basis):
-    """Compute spatial correlation and zero-baseline reconstruction R-squared.
-
-    observed is (..., vertices), coordinates is (..., features), and basis
-    is (features, vertices). Reconstructed maps equal coordinates @ basis.
-    Correlation centers maps across vertices; R-squared uses uncentered
-    observed energy as its denominator and can be negative.
-    """
-    b = basis
-    bc = b - b.mean(1, keepdims=True)
-    g = b @ b.T
-    gc = bc @ bc.T
-    observed = np.asarray(observed, float)
-    mean = observed.mean(-1)
-    norm = (observed**2).sum(-1)
-    centered_norm = norm - observed.shape[-1] * mean**2
-    cross = observed @ b.T
-    cross_centered = observed @ bc.T
-    rec_norm = np.einsum("...i,ij,...j->...", coordinates, g, coordinates)
-    rec_centered_norm = np.einsum("...i,ij,...j->...", coordinates, gc, coordinates)
-    dot = np.einsum("...i,...i->...", coordinates, cross)
-    dot_centered = np.einsum("...i,...i->...", coordinates, cross_centered)
-    corr = np.divide(
-        dot_centered,
-        np.sqrt(np.maximum(centered_norm * rec_centered_norm, 0)),
-        out=np.full(rec_norm.shape, np.nan),
-        where=(centered_norm * rec_centered_norm) > 1e-12,
-    )
-    r2 = np.divide(
-        2 * dot - rec_norm, norm, out=np.full(rec_norm.shape, np.nan), where=norm > 1e-12
-    )
-    return corr, r2
+def write_rows(path, rows):
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
 
 
-def main(scores_path, posterior_path, basis_path, bold_path, out):
-    out.mkdir(parents=True, exist_ok=True)
-    if (out / "state_associated_cortical_maps.npz").exists():
-        raise FileExistsError("Use a new output directory")
-    scores = np.load(scores_path, mmap_mode="r")
-    alpha = np.load(posterior_path, mmap_mode="r")
-    raw = np.load(bold_path, mmap_mode="r")
-    with np.load(basis_path) as a:
-        u = a["complex_vectors"][:, :30]
-        idx = a["vertex_indices"]
-    assert scores.shape == (4012, 1200, 200)
-    assert alpha.shape == (4012, 1200, 12) and raw.shape == (4814400, 5124)
-    b = np.concatenate([u.real.T, u.imag.T], axis=0).astype(float)
-    # Confirm the fixed basis and coefficients use the same phase convention.
-    from scipy.signal import hilbert
+def main(args):
+    scores = np.load(args.scores, mmap_mode="r")
+    alpha = np.load(args.posterior, mmap_mode="r")
+    pred = np.load(args.predictions, mmap_mode="r")
+    raw = np.load(args.bold, mmap_mode="r")
+    with np.load(args.basis) as basis:
+        u, idx = basis["complex_vectors"][:, :30], basis["vertex_indices"]
+    if alpha.ndim != 3 or alpha.shape[1:] != (1200, 12) or len(alpha) == 0 or len(alpha) % 4:
+        raise ValueError("HMM posteriors must have shape (4*N,1200,12).")
+    participants = len(alpha) // 4
+    if pred.shape != (participants * 2, 1000, 12):
+        raise ValueError("Predictions must follow REST2_LR/RL and frames 100:1100.")
+    if (
+        scores.ndim != 3
+        or scores.shape[:2] != alpha.shape[:2]
+        or scores.shape[2] < 30
+        or not np.iscomplexobj(scores)
+    ):
+        raise ValueError("CPC scores are not aligned with the HMM array.")
+    if raw.ndim == 2 and raw.shape[0] == len(alpha) * 1200:
+        raw = raw.reshape(len(alpha), 1200, raw.shape[-1])
+    if raw.ndim != 3 or raw.shape[:2] != alpha.shape[:2]:
+        raise ValueError("BOLD must follow the same participant/run/frame order.")
+    if (
+        u.shape != (len(idx), 30)
+        or len(np.unique(idx)) != len(idx)
+        or np.any(idx < 0)
+        or np.any(idx >= raw.shape[-1])
+    ):
+        raise ValueError("Invalid cortical vertex mapping.")
 
-    x = np.asarray(raw[2400:3600, idx], dtype=float)
-    x -= x.mean(0)
-    target = np.asarray(scores[2, :, :30])
-    assert np.linalg.norm(hilbert(x, axis=0) @ u - target) / np.linalg.norm(target) < 1e-4
+    def observed_scan(scan):
+        x = np.asarray(raw[scan][:, idx], dtype=float)
+        if not np.isfinite(x).all():
+            raise ValueError(f"Non-finite BOLD in scan {scan}.")
+        # This is the same full-run centering used by the CPC projection.
+        return x - x.mean(0)
+
+    calculated = hilbert(observed_scan(2), axis=0) @ u
+    reference = np.asarray(scores[2, :, :30])
+    relative = np.linalg.norm(calculated - reference) / max(np.linalg.norm(reference), 1e-12)
+    if not np.isfinite(relative) or relative >= 1e-4:
+        raise ValueError("BOLD, vertex mapping and fixed CPC scores are inconsistent.")
+    args.out.mkdir(parents=True, exist_ok=False)
     total = np.zeros((2, 12, len(idx)))
-    count = np.zeros(12, int)
+    paired_n = np.zeros(12, int)
+    reference_total = np.zeros((12, len(idx)))
+    reference_n = np.zeros(12, int)
+    spatial = np.full((participants, 2, 12, 2), np.nan)
+    support = np.zeros((participants, 2, 2, 12), int)
     rows = []
-    participant_metrics = []
-    for subject in range(1003):
-        maps, values = [], []
-        for acquisition in [2, 3]:
-            scan = subject * 4 + acquisition
-            x = np.asarray(raw[scan * 1200 : (scan + 1) * 1200, idx], dtype=float)
-            x -= x.mean(0)
-            labels = alpha[scan, 100:1100].argmax(1)
-            observed, n = rows_mean(x[100:1100], labels, 12)
-            coordinates, _ = rows_mean(
-                real_coordinates(scores[scan, 100:1100, :30]).astype(float), labels, 12
-            )
-            reconstructed = coordinates @ b
-            corr, r2 = metrics(observed, coordinates, b)
-            maps.append(np.stack([observed, reconstructed]))
-            values.append(np.stack([corr, r2], axis=-1))
-            for k in range(12):
+    for subject in range(participants):
+        maps = np.full((2, 2, 12, len(idx)), np.nan)
+        reference_maps = np.full((2, 12, len(idx)), np.nan)
+        for run in range(2):
+            scan, pos = subject * 4 + run + 2, subject * 2 + run
+            a, p = np.asarray(alpha[scan, 100:1100]), np.asarray(pred[pos])
+            for values in [a, p]:
+                if (
+                    not np.isfinite(values).all()
+                    or (values < 0).any()
+                    or not np.allclose(values.sum(1), 1, atol=1e-4)
+                ):
+                    raise ValueError(f"Invalid probabilities for scan {scan}.")
+            x = observed_scan(scan)[100:1100]
+            hmm, support[subject, run, 0] = grouped_maps(x, a.argmax(1))
+            decoded, support[subject, run, 1] = grouped_maps(x, p.argmax(1))
+            reference_maps[run] = hmm
+            common = (support[subject, run] > 0).all(0)
+            maps[run, 0, common] = hmm[common]
+            maps[run, 1, common] = decoded[common]
+            for state in range(12):
+                r, r2 = (
+                    spatial_metrics(hmm[state], decoded[state])
+                    if common[state]
+                    else (np.nan, np.nan)
+                )
+                spatial[subject, run, state] = [r, r2]
                 rows.append(
                     dict(
-                        scan=scan,
                         subject=subject,
-                        state=k + 1,
-                        frames=int(n[k]),
-                        spatial_r=corr[k],
-                        reconstruction_r2=r2[k],
+                        scan=scan,
+                        state=state + 1,
+                        hmm_frames=int(support[subject, run, 0, state]),
+                        decoded_frames=int(support[subject, run, 1, state]),
+                        spatial_r=r,
+                        spatial_r2=r2,
                     )
                 )
         average = mean_valid(maps, 0)
         valid = np.isfinite(average[0, :, 0])
         total[:, valid] += average[:, valid]
-        count += valid
-        participant_metrics.append(mean_valid(values, 0))
+        paired_n += valid
+        reference = mean_valid(reference_maps, 0)
+        valid = np.isfinite(reference[:, 0])
+        reference_total[valid] += reference[valid]
+        reference_n += valid
+        if subject % 100 == 0:
+            print("STATE MAPS", subject + 1, participants, flush=True)
     maps = np.divide(
-        total, count[None, :, None], out=np.full_like(total, np.nan), where=count[None, :, None] > 0
+        total,
+        paired_n[None, :, None],
+        out=np.full_like(total, np.nan),
+        where=paired_n[None, :, None] > 0,
+    )
+    reference = np.divide(
+        reference_total,
+        reference_n[:, None],
+        out=np.full_like(reference_total, np.nan),
+        where=reference_n[:, None] > 0,
     )
     np.savez_compressed(
-        out / "state_associated_cortical_maps.npz",
-        state_observed=maps[0],
-        state_wave=maps[1],
-        state_subjects=count,
+        args.out / "decoded_state_maps.npz",
+        state_hmm=maps[0],
+        state_decoded=maps[1],
+        paired_participants=paired_n,
+        state_reference_all=reference,
+        reference_participants=reference_n,
+        support=support,
     )
-    values = np.asarray(participant_metrics)
-    summaries = [
-        dict(state=k + 1, metric=name, mean=mean_valid(values[:, k, j], 0))
-        for k in range(12)
-        for j, name in enumerate(["spatial_r", "reconstruction_r2"])
-    ]
-    for name, data in [
-        ("state_map_by_run.csv", rows),
-        ("archived_state_map_summary.csv", summaries),
-    ]:
-        with (out / name).open("w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=list(data[0]))
-            writer.writeheader()
-            writer.writerows(data)
+    participant = mean_valid(spatial, 1)
+    mean = mean_valid(participant, 0)
+    n = np.isfinite(participant).sum(0)
+    squared = np.where(np.isfinite(participant), (participant - mean) ** 2, 0).sum(0)
+    sd = np.sqrt(np.divide(squared, n - 1, out=np.full(n.shape, np.nan), where=n > 1))
+    np.savez_compressed(
+        args.out / "decoded_state_spatial_metrics.npz",
+        participant=participant,
+        mean=mean,
+        sd=sd,
+        n=n[:, 0],
+    )
+    write_rows(args.out / "decoded_state_map_by_run.csv", rows)
+    write_rows(
+        args.out / "decoded_state_map_summary.csv",
+        [
+            dict(state=k + 1, metric=name, mean=mean[k, j], sd=sd[k, j], participants=int(n[k, j]))
+            for k in range(12)
+            for j, name in enumerate(["spatial_r", "spatial_r2"])
+        ],
+    )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ["scores", "posterior", "basis", "bold", "out"]:
+    for key in ["scores", "posterior", "predictions", "basis", "bold", "out"]:
         parser.add_argument("--" + key, required=True, type=Path)
-    args = parser.parse_args()
-    main(args.scores, args.posterior, args.basis, args.bold, args.out)
+    main(parser.parse_args())

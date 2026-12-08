@@ -292,21 +292,6 @@ def main(root):
     test = read_csv(data / "cpca_cumulative_variance_distribution.csv")
     v = np.array(train["individual"])
     fig = plt.figure(figsize=(7.4, 8.6))
-    fig.text(
-        0.07,
-        0.974,
-        "Individual CPCA modes: spatial structure and evolution",
-        fontsize=11,
-        fontweight="bold",
-        color=DARK,
-    )
-    fig.text(
-        0.07,
-        0.954,
-        "Fixed REST1 LR basis · CPC1-6 · recorded REST2 LR example",
-        fontsize=7,
-        color=GREY,
-    )
     grid = fig.add_gridspec(
         6,
         7,
@@ -508,25 +493,13 @@ def main(root):
         fontsize=5.5,
         color=GREY,
     )
-    fig.text(
-        0.07,
-        0.043,
-        "Cortical views: left lateral. The same four recorded times are used for every CPC; black lines mark the fixed cortical path.",
-        fontsize=5.8,
-        color=GREY,
-    )
-    fig.text(
-        0.07,
-        0.025,
-        "Each activity map contains one component. Row percentages refer to total training analytic covariance. All 30 modes appear in the supplement.",
-        fontsize=5.8,
-        color=GREY,
-    )
     retain_vectors(fig)
     for ext in ["pdf", "svg", "png"]:
         fig.savefig(
             root / f"Figure_1_CPCA_individual_modes.{ext}",
             dpi=300,
+            bbox_inches="tight",
+            pad_inches=0.08,
             metadata={"Creator": "Matplotlib; text retained"} if ext == "pdf" else None,
         )
         print("SAVED main", ext, flush=True)

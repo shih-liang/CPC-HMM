@@ -10,25 +10,26 @@ Panel d uses `cpca_cumulative_variance_distribution.csv` and `cpca_component_var
 
 ## Main Fig. 2
 
-Directory: `workflows/main_results_figures_v4/`. Needs the complete source_data folder containing state profiles, accuracy, confusion and reproducibility summaries.
+Directory: `workflows/main_results_figures_v4/`. Needs state profiles, single-frame accuracy, all-frame `confusion.csv`, `window_accuracy.csv`, `feature_accuracy.csv` and the fixed example. Example outputs, accuracy-versus-count and confusion must come from the same single-frame decoder series selected by all-frame validation MSE. The renderer rejects missing or incompatible window metadata. `consensus_confusion.csv` is a separate output retained for Supplementary Figure 4.
 
 ## Main Fig. 3
 
-Directory: `workflows/figure3_wave_transitions/`. Run its `prepare_inputs.py` on the CPC scores and HMM posteriors to generate all inputs in one new `source_data/` directory:
+Directory: `workflows/figure3_wave_transitions/`. Run its `prepare_inputs.py` on the CPC scores, HMM posteriors and single-frame decoder predictions to generate all inputs in one new `source_data/` directory:
 
 - `transition_summary.npz`: HMM transition matrix, selected CPCs, pre/post means and significance.
 - `phase_conditioned_probability.npz`: observed probability within phase bins.
 - `examples.npz` and `individual_event_selection.csv`: three individual trajectories and actual event identities.
-- `displacement_plot_inputs.npz` and `violin_statistics.csv`: participant-weighted densities, means, quartiles and whiskers.
+- `transition_distance_accuracy.csv` and `.npz`: current-state accuracy by signed distance to the nearest HMM transition; participant means and SDs.
+- `displacement_plot_inputs.npz` and `violin_statistics.csv`: participant-weighted densities, means, quartiles and whiskers, now displayed in Supplementary Figure 4.
 - `transition_coverage.csv`: training/evaluation counts and any selection fallback.
 
 The renderer reads only these locally generated files. No old transition-profile or cumulative-distribution directory is needed.
 
 ## Main Fig. 4
 
-Directory: `workflows/figure4_geometry/`. Needs source_data containing spatial geometry, incremental energy, activity statistics and five-count decoding tables.
+Directory: `workflows/figure4_geometry/`. Needs source_data containing spatial geometry, incremental energy, activity statistics and five-count single-frame decoding tables. `consensus_validation.json` must record `window_frames=1`, `window_lags=[0]`, `selection_rule=all_mse`, `feature_type=real_geometric` and `imaginary_features=0`.
 
-Panel b renders the individual geometric contributions, and panel c shows cumulative spatial-energy capture for each CPC. Both use `geometry_incremental_energy.npz`; the cumulative curves require no extra input files.
+Panel b renders the individual geometric contributions, and panel c shows cumulative spatial-energy capture for each CPC. Both use `geometry_incremental_energy_real.npz`, calculated by real QR projection of real CPC phase snapshots. Panel d reads `cpca_real_activity.csv` and `geometry_real_activity.csv` for actual real-BOLD reconstruction R²; its x-axis uses `CPCs` for CPC count and twice `modes_per_hemisphere` for bilateral geometric mode count. Panel e reads `direct_decoding_summary.csv` with participant mean ± SD; `real_coordinates` equals the bilateral geometric mode count because each real geometric mode supplies one coefficient.
 
 ## Supplementary Fig. 1
 
@@ -37,6 +38,12 @@ Directory: `workflows/supplementary_atlases_20260921/`. Needs source_data/cpca_b
 ## Supplementary Figs. 2–3
 
 Directory: `workflows/supplementary_figures_2_3_20260921/`. Needs the complete source_data bundle: ICA/surface files, state maps, HMM parameters, correspondence arrays and fixed examples.
+
+The instantaneous ICA example also needs `linear_model.npz` and `participant_results.npz`. State-map inputs are `decoded_state_maps.npz`, `decoded_state_spatial_metrics.npz`, `decoded_state_map_by_run.csv` and `decoded_state_map_summary.csv`. Both compared maps average observed BOLD with different labels; no CPC-reconstructed BOLD is used in these panels. Supplementary Figure 2 reads `state_reference_all`; Supplementary Figure 3 reads the paired `state_hmm` and `state_decoded` maps.
+
+## Supplementary Fig. 4
+
+Directory: `workflows/supplementary_controls/`. Its preparation script copies `cpca_acquisition_subspaces.csv`, `hmm_reliability_pairs.csv`, `consensus_confusion.csv`, `displacement_plot_inputs.npz` and `violin_statistics.csv` from the current shared analyses and Figure 2/3 sources. It performs no new model fitting.
 
 ## Data roots
 

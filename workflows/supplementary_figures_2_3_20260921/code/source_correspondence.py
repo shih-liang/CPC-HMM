@@ -60,6 +60,16 @@ def ica():
     a = np.load(D / "figure_arrays.npz")
     ex = np.load(D / "fixed_example.npz")
     meta = json.loads((D / "complete.json").read_text())
+    model = np.load(D / "linear_model.npz")
+    coefficients = np.asarray(ex["cpc"], dtype=np.complex128)
+    features = np.c_[coefficients.real, coefficients.imag]
+    assert features.shape == (len(ex["frames"]), 60)
+    estimate = (features - model["mean"]) / model["std"] @ model["weight"] + model["intercept"]
+    # Verify the displayed estimates use the corresponding frame, without stacked lags.
+    np.testing.assert_allclose(estimate, ex["predicted"], rtol=0, atol=1e-10)
+    participant = np.load(D / "participant_results.npz")
+    np.testing.assert_allclose(participant["single_cpc_r"].mean(0), a["single_r_mean"])
+    np.testing.assert_allclose(participant["fc_r"].std(ddof=1), meta["fc_r_sd"])
     fig = plt.figure(figsize=(7.4, 8.5))
     fig.text(
         0.065, 0.974, "CPC30 correspondence with ICA network activity", fontsize=11, weight="bold"
@@ -86,7 +96,7 @@ def ica():
     ax.set_yticks(np.arange(1, 31))
     ax.tick_params(labelsize=5, length=2, pad=1)
     cb = fig.colorbar(im, cax=fig.add_axes([0.92, 0.655, 0.013, 0.23]))
-    cb.set_label("Test correlation r", fontsize=6.5)
+    cb.set_label("Temporal correlation, r", fontsize=6.5)
     panel(fig, 0.065, 0.562, "b  Recovery of all 50 ICA time courses from CPC30")
     ax = fig.add_axes([0.075, 0.405, 0.82, 0.14])
     x = np.arange(1, 51)
@@ -119,7 +129,7 @@ def ica():
         ax = fig.add_axes([0.075, 0.24 - row * 0.087, 0.49, 0.067])
         t = (ex["frames"] - ex["frames"][0]) * 0.72
         ax.plot(t, ex["observed"][:, k], color=DARK, lw=0.7, label="Observed")
-        ax.plot(t, ex["predicted"][:, k], color=ORANGE, lw=0.8, label="CPC30")
+        ax.plot(t, ex["predicted"][:, k], color=ORANGE, lw=0.8, label="CPC30 estimate")
         ax.set(xlim=(0, t[-1]), ylabel=f"IC{k + 1}", xticks=[0, 36, 72, 108, 144])
         ax.tick_params(length=2, pad=1)
         if row < 2:
@@ -146,7 +156,7 @@ def ica():
             vmax=1,
         )
         ax.set(xlim=(0.5, 50.5), ylim=(50.5, 0.5), aspect="equal", xticks=[1, 50], yticks=[1, 50])
-        ax.set_title(["Observed", "CPC30"][idx], fontsize=7, pad=3)
+        ax.set_title(["Observed", "CPC30 estimate"][idx], fontsize=7, pad=3)
         ax.tick_params(length=2, pad=1)
     cb = fig.colorbar(
         im, cax=fig.add_axes([0.69, 0.11, 0.24, 0.007]), orientation="horizontal", ticks=[-1, 0, 1]
@@ -173,36 +183,10 @@ def state():
     amp = p["all_reference_amplitude"]
     z = p["all_reference_phase"]
     assert amp.shape == z.shape == (12, 30)
-    maps = np.load(D / "state_associated_cortical_maps.npz")
+    maps = np.load(D / "decoded_state_maps.npz")
     brain = Cortex(np.load(D / "surfaces_and_eigenmodes.npz"))
-    rows = read("state_map_by_run.csv")
-    values = np.full((1003, 2, 12, 2), np.nan)
-    for r in rows:
-        values[int(r["subject"]), int(r["scan"]) % 4 - 2, int(r["state"]) - 1] = [
-            float(r["spatial_r"]),
-            float(r["reconstruction_r2"]),
-        ]
-
-    def mean_nan(a, axis):
-        n = np.isfinite(a).sum(axis)
-        return np.divide(np.nansum(a, axis), n, out=np.full(n.shape, np.nan), where=n > 0)
-
-    subject = mean_nan(values, 1)
-    means = mean_nan(subject, 0)
-    sd = np.nanstd(subject, axis=0, ddof=1)
-    counts = np.isfinite(subject[:, :, 0]).sum(0)
-    archived = read("archived_state_map_summary.csv")
-    for r in archived:
-        if r["metric"] in ["spatial_r", "reconstruction_r2"]:
-            k = ["spatial_r", "reconstruction_r2"].index(r["metric"])
-            assert abs(means[int(r["state"]) - 1, k] - float(r["mean"])) < 1e-10
-    np.savez(
-        D / "state_spatial_participant_metrics.npz",
-        participant=subject,
-        mean=means,
-        sd=sd,
-        n=counts,
-    )
+    statistics = np.load(D / "decoded_state_spatial_metrics.npz")
+    means, sd = statistics["mean"], statistics["sd"]
     fig = plt.figure(figsize=(7.4, 9.2))
     fig.text(
         0.065, 0.975, "CPC30 correspondence with HMM state identity", fontsize=11, weight="bold"
@@ -261,22 +245,22 @@ def state():
         handletextpad=0.15,
         columnspacing=0.7,
     )
-    panel(fig, 0.065, 0.418, "c  Observed and CPC30-reconstructed state maps")
+    panel(fig, 0.065, 0.418, "c  HMM and CPC-decoded state maps")
     for s in range(12):
         row, col = divmod(s, 3)
         x = 0.065 + col * 0.218
         y = 0.393 - row * 0.085
         fig.text(x, y, f"State {s + 1}", fontsize=6.5, weight="bold")
-        for j, key in enumerate(["state_observed", "state_wave"]):
+        for j, key in enumerate(["state_hmm", "state_decoded"]):
             brain.quartet(
                 fig,
                 [x + 0.013, y - 0.030 - j * 0.027, 0.190, 0.027],
                 maps[key][s],
                 "RdBu_r",
-                -1.25,
-                1.25,
+                -1.5,
+                1.5,
             )
-            fig.text(x, y - 0.016 - j * 0.027, ["O", "C"][j], fontsize=5.3, va="center")
+            fig.text(x, y - 0.016 - j * 0.027, ["H", "C"][j], fontsize=5.3, va="center")
     panel(fig, 0.747, 0.418, "d  Spatial correspondence")
     ax = fig.add_axes([0.79, 0.10, 0.165, 0.295])
     for k, color, offset, label in [(0, BLUE, -0.13, "Spatial r"), (1, ORANGE, 0.13, "R²")]:
@@ -295,23 +279,26 @@ def state():
     ax.set(
         ylim=(12.6, 0.4),
         yticks=np.arange(1, 13),
-        xlim=(min(-0.05, float(np.nanmin(means - sd)) - 0.03), 1),
-        xticks=[0, 0.5, 1],
+        xlim=(
+            min(-0.05, float(np.nanmin(means - sd)) - 0.03),
+            max(1.03, float(np.nanmax(means + sd)) + 0.03),
+        ),
+        xticks=[-0.5, 0, 0.5, 1],
         ylabel="HMM state",
     )
     ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.09), fontsize=6)
     cb = fig.colorbar(
-        ScalarMappable(norm=Normalize(-1.25, 1.25), cmap="RdBu_r"),
+        ScalarMappable(norm=Normalize(-1.5, 1.5), cmap="RdBu_r"),
         cax=fig.add_axes([0.245, 0.052, 0.28, 0.007]),
         orientation="horizontal",
-        ticks=[-1.25, 0, 1.25],
+        ticks=[-1.5, 0, 1.5],
     )
-    cb.set_label("Mean BOLD (input units)", fontsize=6)
+    cb.set_label("Mean BOLD (z)", fontsize=6)
     cb.ax.tick_params(pad=1, length=2)
     fig.text(
         0.065,
         0.014,
-        "REST2 LR + RL · all reference-state frames · O: observed; C: CPC30 · error bars: participant SD",
+        "REST2 LR + RL · all reference-state frames · H: HMM labels; C: CPC labels · error bars: participant SD",
         fontsize=6,
     )
     save(fig, "Figure_CPC30_HMM12_correspondence")

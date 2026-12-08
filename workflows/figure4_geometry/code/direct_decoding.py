@@ -1,4 +1,4 @@
-"""Matched CPC/geometric-coordinate decoding; all individual data stay on server."""
+"""Decode current network states from single-frame real geometric projections."""
 
 from pathlib import Path
 import argparse
@@ -24,12 +24,12 @@ RAW = Path(
         "input_hmm_order/group_fs4_concat_z_hmm_order.npy",
     )
 )
-S, T, N, W, F, STATES = 4012, 1200, 1003, 50, 800, 12
+S, T, N, W, F, STATES = 4012, 1200, 1003, 1, 400, 12
 CONDITIONS = {
-    "cpc30": ("cpc", 30),
     "geo15": ("geometry", 15),
     "geo50": ("geometry", 50),
-    "geo57": ("geometry", 57),
+    "geo100": ("geometry", 100),
+    "geo150": ("geometry", 150),
     "geo200": ("geometry", 200),
 }
 TRAIN = np.arange(N) * 4
@@ -69,16 +69,8 @@ def fingerprint(path):
     )
 
 
-def analytic(x):
-    """Form the analytic field along the time axis of an individual run."""
-    h = torch.zeros(T, device=x.device)
-    h[0] = h[T // 2] = 1
-    h[1 : T // 2] = 2
-    return torch.fft.ifft(torch.fft.fft(x, dim=-2) * h[:, None], dim=-2)
-
-
 def project(out, device):
-    """Project analytic cortical runs onto separately orthogonalized hemisphere bases.
+    """Project real cortical runs onto separately orthogonalized hemisphere bases.
 
     Writes coordinate arrays and validation metadata in the requested output tree.
     """
@@ -89,7 +81,6 @@ def project(out, device):
         RAW,
         SOURCE / "data/surfaces_and_eigenmodes.npz",
         SOURCE / "data/training_bases.npz",
-        SOURCE / "data/cpca_scores_200.npy",
         SOURCE / "data/hmm_alpha_robust_seed2.npy",
     ]
     before = [fingerprint(p) for p in paths]
@@ -113,24 +104,19 @@ def project(out, device):
     ix = torch.tensor(indices, dtype=torch.long, device=device)
     a = torch.from_numpy(np.array(raw[0:1])).to(device).index_select(-1, ix)
     a -= a.mean(-2, keepdim=True)
-    direct = analytic(a) @ q.to(torch.complex64)
-    projected = analytic(a @ q)
-    commutation = float(
-        (torch.linalg.vector_norm(direct - projected) / torch.linalg.vector_norm(direct)).item()
-    )
-    assert commutation < 1e-5, commutation
-    U = basis["complex_vectors"][:, :30]
-    predicted = projected.cpu().numpy()[0] @ (Q.T @ U)
-    old = np.load(SOURCE / "data/geometry_scores_200.npy", mmap_mode="r")[0, :, :30]
-    reference_error = float(np.linalg.norm(predicted - old) / np.linalg.norm(old))
-    assert reference_error < 1e-4, reference_error
-    scores = np.lib.format.open_memmap(score_path, mode="w+", dtype="complex64", shape=(S, T, 400))
+    direct = np.asarray(raw[0], dtype=np.float64)[:, indices]
+    direct -= direct.mean(0, keepdims=True)
+    direct = direct @ Q
+    projected = (a @ q).cpu().numpy()[0]
+    reference_error = float(np.linalg.norm(direct - projected) / np.linalg.norm(direct))
+    assert reference_error < 1e-5, reference_error
+    scores = np.lib.format.open_memmap(score_path, mode="w+", dtype="float32", shape=(S, T, 400))
     start = time.time()
     for first in range(0, S, 8):
         stop = min(first + 8, S)
         a = torch.from_numpy(np.array(raw[first:stop])).to(device).index_select(-1, ix)
         a -= a.mean(-2, keepdim=True)
-        scores[first:stop] = analytic(a @ q).cpu().numpy()
+        scores[first:stop] = (a @ q).cpu().numpy()
         if first % 160 == 0:
             print(
                 json.dumps(
@@ -153,9 +139,10 @@ def project(out, device):
             sources=before,
             source_fingerprints_unchanged=True,
             qr_orthogonality=qr_error,
-            hilbert_projection_relative_error=commutation,
-            archived_projected_CPC_relative_error=reference_error,
-            coordinate_definition="Z @ blockdiag(Q_L,Q_R); 200 modes per hemisphere",
+            direct_real_projection_relative_error=reference_error,
+            feature_type="real_geometric",
+            imaginary_features=0,
+            coordinate_definition="X_real @ blockdiag(Q_L,Q_R); 200 modes per hemisphere",
             shape=list(scores.shape),
             seconds=time.time() - start,
         ),
@@ -164,10 +151,12 @@ def project(out, device):
 
 
 class Decoder(nn.Module):
-    def __init__(self):
+    def __init__(self, window_frames=W):
         super().__init__()
+        if not 1 <= window_frames <= 101:
+            raise ValueError("window_frames must be between 1 and 101")
         self.net = nn.Sequential(
-            nn.Linear(F * W, 128),
+            nn.Linear(F * window_frames, 128),
             nn.ReLU(),
             nn.Dropout(0.1),
             nn.Linear(128, 64),
@@ -180,55 +169,55 @@ class Decoder(nn.Module):
 
 
 def load_features(name, out, device):
-    """Load and training-standardize features for one CPC/geometric condition."""
-    family, count = CONDITIONS[name]
-    path = (
-        SOURCE / "data/cpca_scores_200.npy"
-        if family == "cpc"
-        else out / "native_geometry_scores.npy"
-    )
-    raw = np.load(path, mmap_mode="r")
-    columns = (
-        np.arange(count) if family == "cpc" else np.r_[np.arange(count), 200 + np.arange(count)]
-    )
+    """Load and training-standardize real geometric features."""
+    _, count = CONDITIONS[name]
+    raw = np.load(out / "native_geometry_scores.npy", mmap_mode="r")
+    if np.iscomplexobj(raw):
+        raise ValueError("Expected real geometric projections; regenerate --stage project")
+    columns = np.r_[np.arange(count), 200 + np.arange(count)]
     width = len(columns)
-    mean = np.zeros(2 * width)
+    mean = np.zeros(width)
     second = mean.copy()
     sample_n = 0
     for scan in TRAIN:
         c = np.asarray(raw[scan, 51:1100:5])[:, columns]
-        x = np.concatenate([c.real, c.imag], axis=-1).astype(float)
+        x = c.astype(float)
         mean += x.sum(0)
         second += np.square(x).sum(0)
         sample_n += len(x)
     mean /= sample_n
     sd = np.sqrt(np.maximum(second / sample_n - mean**2, 0))
     sd[sd < 1e-6] = 1
-    X = torch.empty((S * T, 2 * width), device=device, dtype=torch.float32)
+    X = torch.empty((S * T, width), device=device, dtype=torch.float32)
     mean32, sd32 = mean.astype("float32"), sd.astype("float32")
     for first in range(0, S, 8):
         stop = min(first + 8, S)
         c = np.asarray(raw[first:stop])[..., columns]
-        x = (np.concatenate([c.real, c.imag], axis=-1) - mean32) / sd32
+        x = (c - mean32) / sd32
         assert np.isfinite(x).all()
-        X[first * T : stop * T].copy_(torch.from_numpy(x.reshape(-1, 2 * width)))
+        X[first * T : stop * T].copy_(torch.from_numpy(x.reshape(-1, width)))
     return X, width, mean, sd
 
 
-def fit(names, out, device):
-    """Fit 50-frame, 800-slot decoders and select checkpoints by validation posterior MSE.
+def fit(names, out, device, window_frames=W):
+    """Fit 400-slot real-input decoders and select checkpoints by validation posterior MSE.
 
     Training, validation and test use separate acquisitions of the same people.
     """
-    if any(name != "cpc30" for name in names):
-        assert json.loads((out / "projection_validation.json").read_text())["status"] == "PASS"
+    if not 1 <= window_frames <= 101:
+        raise ValueError("window_frames must be between 1 and 101")
+    if not names or any(name not in CONDITIONS for name in names):
+        raise ValueError("Select at least one recognized decoder condition")
+    projection = json.loads((out / "projection_validation.json").read_text())
+    assert projection["status"] == "PASS" and projection["feature_type"] == "real_geometric"
+    assert projection["imaginary_features"] == 0
     torch.set_float32_matmul_precision("high")
     alpha = np.load(SOURCE / "data/hmm_alpha_robust_seed2.npy", mmap_mode="r")
     Y = torch.from_numpy(np.array(alpha).reshape(-1, STATES)).to(device)
     tidx = (TRAIN[:, None] * T + np.arange(100, 1100, 4)).ravel()
     vidx = (VALID[:, None] * T + np.arange(100, 1100, 10)).ravel()
     eidx = (TEST[:, None] * T + np.arange(100, 1100)).ravel()
-    lags = torch.arange(-49, 1, device=device)
+    lags = torch.arange(1 - window_frames, 1, device=device)
     assert tidx.min() % T == 100 and np.all(tidx % T >= 100)
     for name in names:
         folder = out / name
@@ -240,7 +229,9 @@ def fit(names, out, device):
                 dict(
                     stage="features_loaded",
                     condition=name,
-                    complex_coordinates=width,
+                    real_coordinates=width,
+                    feature_type="real_geometric",
+                    imaginary_features=0,
                     seconds=round(time.time() - started, 1),
                 )
             ),
@@ -248,7 +239,7 @@ def fit(names, out, device):
         )
 
         def window(indices):
-            """Gather within-run 50-frame windows and pad real/imaginary slots.
+            """Gather the selected within-run frames and pad unused real slots.
 
             X is initialized for this condition and deleted only after all calls finish.
             """
@@ -256,9 +247,8 @@ def fit(names, out, device):
             values = X[ix[:, None] + lags]  # noqa: F821 - Bound before calls; deleted only after the training/evaluation loop.
             if width == 400:
                 return values.reshape(len(ix), -1), Y[ix]
-            z = torch.zeros((len(ix), W, F), device=device)
+            z = torch.zeros((len(ix), window_frames, F), device=device)
             z[..., :width] = values[..., :width]
-            z[..., 400 : 400 + width] = values[..., width:]
             return z.reshape(len(ix), -1), Y[ix]
 
         best = float("inf")
@@ -266,7 +256,7 @@ def fit(names, out, device):
         for lr, wd in [(0.001, 0.0001), (0.001, 0.001), (0.0003, 0.0001), (0.0003, 0.001)]:
             torch.manual_seed(20260908)
             rng = np.random.default_rng(20260908)
-            model = Decoder().to(device)
+            model = Decoder(window_frames).to(device)
             opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=wd)
             local_best = float("inf")
             bad = 0
@@ -309,7 +299,19 @@ def fit(names, out, device):
                             feature_mean=torch.tensor(mean),
                             feature_std=torch.tensor(sd),
                             input_slots=F,
-                            complex_coordinates=width,
+                            window_frames=window_frames,
+                            window_lags=list(range(1 - window_frames, 1)),
+                            selection_rule="all_mse",
+                            real_coordinates=width,
+                            modes_per_hemisphere=CONDITIONS[name][1],
+                            source_columns=np.r_[
+                                np.arange(CONDITIONS[name][1]),
+                                200 + np.arange(CONDITIONS[name][1]),
+                            ].tolist(),
+                            feature_type="real_geometric",
+                            imaginary_features=0,
+                            target="robust_seed2",
+                            float32_matmul_precision="high",
                             seed=20260908,
                             **row,
                         ),
@@ -328,7 +330,10 @@ def fit(names, out, device):
             gc.collect()
             torch.cuda.empty_cache()
         ck = torch.load(folder / "selected.pt", weights_only=True, map_location=device)
-        model = Decoder().to(device)
+        assert ck["window_frames"] == window_frames
+        assert ck["window_lags"] == list(range(1 - window_frames, 1))
+        assert ck["state_dict"]["net.0.weight"].shape == (128, F * window_frames)
+        model = Decoder(window_frames).to(device)
         model.load_state_dict(ck["state_dict"])
         model.eval()
         predictions = np.lib.format.open_memmap(
@@ -424,8 +429,8 @@ def summarize(out, names=None):
             dict(
                 condition=name,
                 representation=family,
-                complex_coordinates=count if family == "cpc" else 2 * count,
-                modes_per_hemisphere=0 if family == "cpc" else count,
+                real_coordinates=2 * count,
+                modes_per_hemisphere=count,
                 participants=N,
                 frames=int(cf.sum()),
                 accuracy_mean=float(accuracy.mean()),
@@ -484,7 +489,8 @@ if __name__ == "__main__":
     parser.add_argument("--stage", choices=["project", "fit", "summarize"], required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", default="cuda:0")
-    parser.add_argument("--conditions", default=",".join(CONDITIONS))
+    parser.add_argument("--conditions", default="geo15,geo50,geo100,geo150,geo200")
+    parser.add_argument("--window-frames", type=int, default=W)
     args = parser.parse_args()
     torch.set_num_threads(4)
     args.output.mkdir(exist_ok=True, parents=True)
@@ -495,6 +501,6 @@ if __name__ == "__main__":
     if args.stage == "project":
         project(args.output, args.device)
     elif args.stage == "fit":
-        fit(args.conditions.split(","), args.output, args.device)
+        fit(args.conditions.split(","), args.output, args.device, args.window_frames)
     else:
         summarize(args.output, args.conditions.split(","))

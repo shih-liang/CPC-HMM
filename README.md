@@ -1,6 +1,6 @@
 # CPC–HMM: travelling waves and resting-state network states
 
-Code for analysing CPC travelling-wave coordinates, ICA networks and HMM states, and generating main Figures 1–4 and Supplementary Figures 1–3.
+Code for analysing CPC travelling-wave coordinates, ICA networks and HMM states, and generating main Figures 1–4 and Supplementary Figures 1–4.
 
 **Download data → preprocess → analyse → plot.** Accuracy, retained variance, consensus coverage and transition counts are computed from the supplied data and fitted models. They are not required to match previously reported values.
 
@@ -136,7 +136,9 @@ python workflows/analysis_pipeline/cpca_reliability.py
 python workflows/analysis_pipeline/evaluate_reliability.py
 ```
 
-Each new HMM fit samples a random seed and records it for resuming that fit. `--seed` is optional. Tags such as `robust_seed2` are file identifiers, not prescribed seed values. There are seven fits above: six for the consensus analysis and an additional reference used in two-fit decoder checkpoint selection. Never create additional fits by copying one model. The iteration limit is a cap; inspect the generated training histories for convergence.
+Each new HMM fit samples a random seed and records it for resuming that fit. `--seed` is optional. Tags such as `robust_seed2` are file identifiers, not prescribed seed values. There are seven fits above: six for the consensus analysis and an additional reference used to describe two-fit agreement. Never create additional fits by copying one model. The iteration limit is a cap; inspect the generated training histories for convergence.
+
+CPC decoders use the real and imaginary coefficients at one analytic time point (60 active real features for CPC30). Geometric decoders use only the real spatial projection of that frame’s preprocessed BOLD signal, with 30, 100, 200, 300 or 400 real coefficients across both hemispheres. No Hilbert transform is applied to geometric inputs. The main single-frame comparisons concatenate no neighbouring frames and estimate the HMM posterior for the same time point. Offline filtering, CPC Hilbert transformation and HMM smoothing use the recorded scan, so this is retrospective state reconstruction. Checkpoints are selected by all-frame REST1_RL posterior MSE; agreement frames are used only for evaluation.
 
 The first 30 complex coordinates are used for state analyses; extended projections also support component-count comparisons. Six-fit consensus coverage and decoding accuracy are measured after fitting. Missing support is an undefined estimate, not a requirement to recreate a historical result.
 
@@ -147,13 +149,16 @@ Follow the commands in [ANALYSIS.md](docs/ANALYSIS.md):
 | Figure | Analysis |
 | --- | --- |
 | 1 | Single-CPC fields, training mode contributions and held-out variance summaries |
-| 2 | State-associated amplitude/phase, decoding versus CPC count, HMM/CPCA reproducibility |
-| 3 | Six panels: HMM transitions, individual CPC trajectories, changes in CPC coefficients, and amplitude/phase/probability for all 132 directed transitions |
-| 4 | Individual and cumulative geometric contributions to CPCs, activity variance, decoding with 30/100/200/300/400 bilateral geometric coordinates |
+| 2 | State-associated amplitude/phase, single-frame decoding versus CPC count, all-frame confusion, window-length controls, amplitude/phase ablations |
+| 3 | HMM transitions, individual CPC trajectories, single-frame accuracy near transitions, amplitude/phase changes and phase-conditioned transition probabilities |
+| 4 | Individual and cumulative geometric contributions to CPCs, real BOLD reconstruction, decoding with 30/100/200/300/400 bilateral real geometric coefficients |
 | Supplementary 1 | Spatial amplitude and phase for CPC1–30 |
-| Supplementary 2–3 | ICA50/HMM12 descriptions, CPC–ICA correspondence and state-associated cortical maps |
+| Supplementary 2–3 | ICA50/HMM12 descriptions, instantaneous CPC–ICA correspondence and observed BOLD maps grouped by HMM versus CPC-decoded labels |
+| Supplementary 4 | CPC/HMM fit reproducibility, six-fit confusion and consecutive-frame CPC differences |
 
 Not every possible transition must occur. Unobserved transitions or unsupported estimates remain missing rather than being assigned a result. Structural and numerical checks validate dimensions, ordering, probability normalization and internal consistency; no historical accuracy or event count is an acceptance criterion.
+
+The additional temporal-context experiment fits windows of 3, 5, 10, 20 and 50 frames ending at the target frame. Each has a repeated-current-frame control with the same architecture; both one-frame references reuse the main CPC30 checkpoint. Amplitude-only and phase-only decoders are trained separately. These controls reconstruct the current state, not a future transition. See [the control protocol](workflows/decoding_controls/README.md) and [analysis commands](docs/ANALYSIS.md#figure-2).
 
 ### Optional HMM algorithm comparisons
 
@@ -185,19 +190,17 @@ python workflows/figure3_wave_transitions/code/plot_figure3.py
 python workflows/figure4_geometry/code/make_figure.py
 python workflows/supplementary_atlases_20260921/code/make_figures.py
 python workflows/supplementary_figures_2_3_20260921/code/make_supplements.py
+python workflows/supplementary_controls/code/plot_controls.py
 ```
 
-Figures are written beside their workflows. PDF text remains editable. Reuse of an old output directory can mix different fits; use a fresh checkout/output tree for a new analysis. Some fitting scripts execute on import and overwrite score arrays, so run them as programs rather than importing them.
+Figures are written beside their workflows. PDF text remains editable. Overall figure titles and footer notes are omitted; panel headings, axes and legends remain. Reuse of an old output directory can mix different fits; use a fresh checkout/output tree for a new analysis. Some fitting scripts execute on import and overwrite score arrays, so run them as programs rather than importing them.
 
 ## Verification and license
 
-Verification uses the existing local HCP data. Full-cohort CPCA, all seven HMM fits required by the main-figure pipeline, seven CPC-count decoders and five geometric-coordinate decoders have been refitted. The reference HMM was checked first, followed by the six remaining fits. State matching, the six-fit agreement mask and CPC30 decoding summaries were recomputed from these refitted HMM outputs and previously refitted decoder predictions. Transition and correspondence statistics and all seven main/supplementary figures were also checked. Exact numerical replay depends on the recorded seeds, training lengths, numerical-library versions and input versions; routine runs use random HMM initializations by default and can produce different state solutions.
+The current release uses single-frame CPC and real geometric decoders, with separate temporal-context and amplitude/phase controls. Checks cover array alignment, current-frame indexing, missing-state support, participant aggregation, geometric reconstruction identities and figure rendering. The figure inputs are generated from fitted outputs; no accuracy, agreement coverage or state-map similarity is a required result.
 
-ICA-FIX input conversion was checked on available reference scans, without reprocessing every scan. The optional EM/Variational Bayes/GLHMM comparison was also refitted: six fits per method on the first 100 participants, followed by training-derived state matching and evaluation on REST2_LR/RL. These 18 fits used Python 3.14.6, NumPy 2.5.3, SciPy 1.18.1 and Numba 0.67.0. Their comparison tables and figures were regenerated from the new outputs. Fitting completion and convergence are recorded separately; historical labels and summary values are not fixed acceptance targets.
+The new control fits were run on the full study cohort before packaging. Publishing this update does not rerun HCP preprocessing or refit all HMMs. Earlier pipeline checks included the seven HMM fits required above and six fits per method in the optional EM/Variational Bayes/GLHMM comparison. Random initializations and numerical-library versions can change fitted states; completion and convergence are separate entries in fit metadata.
 
-The current renderers were also exercised in a fresh workflow copy using existing
-study inputs. Input preparation was checked with absent output directories,
-updated source bundles, local-only inputs and missing source files. Plotting does
-not write separate provenance reports or checksum manifests.
+Renderers are checked in a fresh workflow copy using saved study inputs. PDF/SVG text is retained as text. No datasets, trained models, participant traces, checksum manifests or separate plotting reports are distributed.
 
 Project-owned code is MIT. The HMM-MAR-derived comparison component retains GPL-3.0. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Data and trained models are not distributed, and code licenses do not grant data access or redistribution rights.

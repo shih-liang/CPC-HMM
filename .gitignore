@@ -22,3 +22,9 @@ workflows/figure3_wave_transitions/source_data/
 workflows/figure3_wave_transitions/*.pdf
 workflows/figure3_wave_transitions/*.png
 workflows/figure3_wave_transitions/*.svg
+
+# Figure products and local analysis inputs stay outside the public code package.
+workflows/**/source_data/
+workflows/**/*.pdf
+workflows/**/*.png
+workflows/**/*.svg

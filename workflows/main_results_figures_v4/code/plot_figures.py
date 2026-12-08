@@ -118,6 +118,21 @@ def save(fig, name):
 
 
 def figure2():
+    summary_path = DATA / "decoding_summary.json"
+    if not summary_path.is_file():
+        raise ValueError(
+            "Figure 2 requires single-frame decoding_summary.json; regenerate its inputs."
+        )
+    summary = json.loads(summary_path.read_text())
+    if summary.get("window_frames") != 1 or summary.get("selector") != "all_mse":
+        raise ValueError(
+            "Figure 2 requires one-frame decoding selected by all_mse; regenerate its inputs."
+        )
+    rank_rows = read("cpc_count_accuracy.csv")
+    if not rank_rows or any(
+        row.get("window_frames") != "1" or row.get("selector") != "all_mse" for row in rank_rows
+    ):
+        raise ValueError("Figure 2 rank accuracies must all use one frame and all_mse selection.")
     fig = plt.figure(figsize=(180 / 25.4, 200 / 25.4))
     profiles = np.load(DATA / "state_profiles.npz")
     example = read("Figure3_example_posteriors.csv")
@@ -131,7 +146,7 @@ def figure2():
         values = np.array([[float(r[f"{stem}_state{k}"]) for r in example] for k in range(1, 13)])
         m = matrix(ax, values)
         ax.set(yticks=[0, 5, 11], yticklabels=["1", "6", "12"], xticks=[])
-        ax.set_ylabel("HMM state" if idx == 0 else "CPC output", labelpad=3, fontsize=6)
+        ax.set_ylabel("HMM state" if idx == 0 else "CPC state", labelpad=3, fontsize=6)
         if idx == 1:
             ax.set(
                 xticks=[-0.5, 49.5, 99.5, 149.5, 199.5],
@@ -193,7 +208,7 @@ def figure2():
         Line2D([], [], ls="", marker="o", color=DARK, markersize=np.sqrt(38 * r), label=f"{r:.1f}")
         for r in [0.2, 0.5, 0.8]
     ]
-    fig.text(0.665, 0.493, "Phase concentration (R)", fontsize=5.6, color="#5C6770")
+    fig.text(0.665, 0.493, "Phase concentration (R)", fontsize=5.6, color=DARK)
     phase_legend = fig.legend(
         handles=handles,
         ncol=3,
@@ -205,31 +220,52 @@ def figure2():
         columnspacing=0.7,
     )
     # Square data frames form the bottom row after the amplitude and phase panels.
-    heading(fig, "d", "Prediction accuracy", 0.060, 0.260, size=7.7)
-    fig.text(0.075, 0.237, "Participant mean ± SD", fontsize=5.9, color="#5C6770")
-    ranks = [r for r in read("cpc_count_accuracy.csv") if r["subset"] == "six_fit"]
-    x = np.array([int(r["components"]) for r in ranks])
-    y = np.array([float(r["participant_mean"]) * 100 for r in ranks])
-    sd = np.array([float(r["participant_sd"]) * 100 for r in ranks])
+    heading(fig, "d", "Single-frame decoding", 0.060, 0.260, size=7.7)
     ax = fig.add_axes([0.075, 0.060, 0.185, 0.1665])
     ax.axvline(30, color="#C3C9CD", ls=":", lw=0.7)
-    ax.plot(x, y, "o-", color=BLUE, ms=2.6, lw=1.0, zorder=2)
-    ax.scatter([30], [y[4]], s=18, color=ORANGE, zorder=3)
-    ax.errorbar(
-        x, y, yerr=sd, fmt="none", ecolor=DARK, elinewidth=1.0, capsize=2.8, capthick=1.0, zorder=4
+    for subset, label, color, marker in [
+        ("all", "All frames", BLUE, "o"),
+        ("six_fit", "Six-fit agreement", ORANGE, "s"),
+    ]:
+        ranks = [r for r in rank_rows if r["subset"] == subset]
+        x = np.array([int(r["components"]) for r in ranks])
+        y = np.array([float(r["participant_mean"]) * 100 for r in ranks])
+        sd = np.array([float(r["participant_sd"]) * 100 for r in ranks])
+        ax.errorbar(
+            x,
+            y,
+            yerr=sd,
+            fmt=marker + "-",
+            color=color,
+            ms=2.5,
+            lw=1.0,
+            elinewidth=0.7,
+            capsize=1.8,
+            capthick=0.7,
+            label=label,
+            zorder=3,
+        )
+    ax.legend(
+        loc="lower right",
+        fontsize=5.1,
+        frameon=False,
+        handlelength=1.6,
+        handletextpad=0.4,
+        borderaxespad=0.15,
+        labelspacing=0.45,
     )
     ax.set(
         xlim=(0, 53),
-        ylim=(15, 95),
+        ylim=(0, 100),
         xticks=[0, 10, 20, 30, 40, 50],
-        yticks=[20, 40, 60, 80],
+        yticks=[0, 25, 50, 75, 100],
         xlabel="Complex CPCs",
         ylabel="Accuracy (%)",
     )
     ax.tick_params(axis="x", labelsize=5.5)
     ax.xaxis.label.set_size(6.3)
     ax.yaxis.label.set_size(6.3)
-    heading(fig, "e", "State decoding", 0.305, 0.260, size=7.7)
+    heading(fig, "e", "All-frame confusion", 0.305, 0.260, size=7.7)
     rows = read("confusion.csv")
     cm = np.array([float(r["row_fraction"]) for r in rows]).reshape(12, 12)
     counts = np.array([int(one(rows, state=k, predicted_state=1)["support"]) for k in range(1, 13)])
@@ -259,7 +295,7 @@ def figure2():
         )
     ax = fig.add_axes([0.507, 0.060, 0.027, 0.153])
     ax.barh(np.arange(12), counts / 1000, color="#7F8A92", height=0.65)
-    ax.set(ylim=(11.5, -0.5), yticks=[], xticks=[0, 100], xlabel="n / 10³")
+    ax.set(ylim=(11.5, -0.5), yticks=[], xticks=[0, 200], xlabel="n / 10³")
     ax.tick_params(labelsize=4.7)
     ax.xaxis.label.set_size(5.3)
     ax.spines["left"].set_visible(False)
@@ -267,141 +303,75 @@ def figure2():
     cb.ax.tick_params(labelsize=5)
     cb.set_label("", fontsize=5.1, labelpad=1)
 
-    heading(fig, "f", "Reproducibility across independent fits", 0.560, 0.260, size=7.7)
-    fig.text(
-        0.578, 0.237, "All distinct fit pairs; black bars: mean ± SD", fontsize=5.5, color="#5C6770"
-    )
-    cpc_pairs = [r for r in read("cpca_acquisition_subspaces.csv") if r["n_components"] == "30"]
-    hmm_pairs = [
-        r for r in read("hmm_reliability_pairs.csv") if r["comparison"] == "initialization"
-    ]
-    fit_summary = []
-    fit_points = []
-    specifications = [
-        (
-            "CPC30",
-            cpc_pairs,
-            "mean_squared_subspace_overlap",
-            "Subspace overlap (%)",
-            "6 acquisition pairs",
-            0.601,
-            BLUE,
-        ),
-        (
-            "HMM",
-            hmm_pairs,
-            "argmax_agreement",
-            "Time points assigned\nto different states (%)",
-            "15 initialization pairs",
-            0.824,
-            ORANGE,
-        ),
-    ]
-    for name, rows, key, ylabel, xlabel, left, color in specifications:
-        values = np.array([float(r[key]) * 100 for r in rows])
-        if name == "HMM":
-            values = 100 - values
-        metric = key if name == "CPC30" else "argmax_disagreement"
-        mean = float(values.mean())
-        spread = float(values.std(ddof=1))
-        assert len(values) == (6 if name == "CPC30" else 15)
-        ax = fig.add_axes([left, 0.066, 0.151, 0.1359])
-        ax.axhline(100 if name == "CPC30" else 50, color="#ADB5BB", ls=":", lw=0.7, zorder=1)
-        dotx = np.linspace(-0.22, 0.22, len(values))
-        ax.scatter(dotx, values, s=12, color=color, edgecolors="white", linewidths=0.25, zorder=3)
+    heading(fig, "f", "Temporal context", 0.560, 0.260, size=7.7)
+    rows = read("window_accuracy.csv")
+    ax = fig.add_axes([0.603, 0.066, 0.151, 0.145])
+    windows = [1, 3, 5, 10, 20, 50]
+    for method, label, color, marker in [
+        ("history", "History", BLUE, "o"),
+        ("repeat", "Repeated frame", ORANGE, "s"),
+    ]:
+        selected = [one(rows, method=method, window_frames=w, subset="all") for w in windows]
         ax.errorbar(
-            0.60,
-            mean,
-            yerr=spread,
-            fmt="D",
-            ms=3.0,
-            color=DARK,
-            lw=1.0,
-            capsize=3,
-            capthick=1.0,
-            zorder=4,
-        )
-        ax.text(
-            0.03,
-            0.79 if name == "CPC30" else 0.13,
-            f"{mean:.1f} ± {spread:.1f}%",
-            transform=ax.transAxes,
-            fontsize=6.2,
+            np.arange(6) + (-0.065 if method == "history" else 0.065),
+            [100 * float(r["participant_mean"]) for r in selected],
+            yerr=[100 * float(r["participant_sd"]) for r in selected],
+            fmt=marker + "-",
+            ms=2.1,
             color=color,
+            lw=0.8,
+            elinewidth=0.55,
+            capsize=1.2,
+            label=label,
         )
-        if name == "HMM":
-            fit_labels = {
-                "robust_seed2": "S2",
-                "robust": "S1",
-                **{f"consensus_seed{k}": f"S{k}" for k in range(3, 7)},
-            }
-            worst = int(values.argmax())
-            ax.scatter(
-                [dotx[worst]],
-                [values[worst]],
-                s=24,
-                facecolors="none",
-                edgecolors=DARK,
-                linewidths=0.7,
-                zorder=5,
-            )
-            ax.annotate(
-                f"{fit_labels[rows[worst]['fit_a']]}–{fit_labels[rows[worst]['fit_b']]}: {values[worst]:.1f}%",
-                xy=(dotx[worst], values[worst]),
-                xytext=(0.03, 0.93),
-                textcoords="axes fraction",
-                fontsize=5.8,
-                color=DARK,
-                arrowprops=dict(arrowstyle="-", color="#77838B", lw=0.6),
-            )
-        ax.set(
-            xlim=(-0.38, 0.84),
-            ylim=(0, 105),
-            xticks=[0, 0.60],
-            xticklabels=["Pairs", "Mean"],
-            yticks=[0, 50, 100] if name == "CPC30" else [0, 25, 50],
-            xlabel=xlabel,
-            ylabel=ylabel,
-            title=name if name == "CPC30" else "HMM (matched states)",
-        )
-        ax.xaxis.label.set_size(5.4)
-        ax.yaxis.label.set_size(6.0)
-        ax.tick_params(labelsize=5.6)
-        ax.title.set_fontsize(6.9)
-        fit_summary.append(
-            dict(
-                method=name,
-                comparison="acquisition" if name == "CPC30" else "initialization",
-                metric=metric,
-                source_metric=key,
-                transform="100*x" if name == "CPC30" else "100*(1-x)",
-                pairs=len(values),
-                mean_percent=mean,
-                sd_percentage_points=spread,
-                minimum_percent=float(values.min()),
-                maximum_percent=float(values.max()),
-                diagonal_included=False,
-                errorbar_low=mean - spread,
-                errorbar_high=mean + spread,
-            )
-        )
-        for row, value in zip(rows, values):
-            fit_points.append(
-                dict(
-                    method=name,
-                    fit_a=row["acquisition_a" if name == "CPC30" else "fit_a"],
-                    fit_b=row["acquisition_b" if name == "CPC30" else "fit_b"],
-                    metric=metric,
-                    value_percent=float(value),
-                )
-            )
-    (ROOT / "source_data/reproducibility_pair_summary.json").write_text(
-        json.dumps(fit_summary, indent=2)
+    ax.set(
+        xticks=np.arange(6),
+        xticklabels=windows,
+        xlabel="Window (frames)",
+        ylabel="Accuracy (%)",
+        ylim=(40, 85),
+        yticks=[40, 60, 80],
     )
-    with (ROOT / "source_data/reproducibility_pair_points.csv").open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(fit_points[0]))
-        writer.writeheader()
-        writer.writerows(fit_points)
+    ax.tick_params(labelsize=5.2)
+    ax.xaxis.label.set_size(6)
+    ax.yaxis.label.set_size(6)
+    ax.legend(
+        loc="lower right",
+        frameon=False,
+        fontsize=4.9,
+        handlelength=1.1,
+        handletextpad=0.3,
+        borderaxespad=0.1,
+    )
+
+    heading(fig, "g", "Amplitude and phase", 0.792, 0.260, size=7.0)
+    rows = read("feature_accuracy.csv")
+    ax = fig.add_axes([0.826, 0.066, 0.151, 0.145])
+    for k, (name, color) in enumerate(
+        [("amplitude", ORANGE), ("phase", "#8062A7"), ("complex", BLUE)]
+    ):
+        row = one(rows, method=name, subset="all")
+        ax.errorbar(
+            k,
+            100 * float(row["participant_mean"]),
+            yerr=100 * float(row["participant_sd"]),
+            fmt="o",
+            color=color,
+            ms=3,
+            elinewidth=0.8,
+            capsize=2,
+        )
+    ax.set(
+        xticks=[0, 1, 2],
+        xticklabels=["Amplitude", "Phase", "Both"],
+        ylabel="Accuracy (%)",
+        ylim=(0, 100),
+        yticks=[0, 25, 50, 75, 100],
+        xlim=(-0.5, 2.5),
+    )
+    ax.tick_params(axis="x", labelsize=5.1, rotation=35, length=0)
+    ax.tick_params(axis="y", labelsize=5.2)
+    ax.yaxis.label.set_size(6)
 
     # Remove 12 mm of blank space around panel a, preserving all data-frame sizes.
     height_mm = 188
@@ -419,7 +389,7 @@ def figure2():
         text.set_position((x, (y - shift) * vertical_scale))
     phase_legend.set_bbox_to_anchor((0.777, 0.479 * vertical_scale))
 
-    save(fig, "Figure_2_CPC_states_and_reproducibility")
+    save(fig, "Figure_2_CPC_state_decoding")
 
 
 if __name__ == "__main__":

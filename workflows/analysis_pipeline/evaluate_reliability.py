@@ -4,6 +4,7 @@ Uses existing fit outputs; executes on import.
 """
 
 import os  # Public release: configurable data roots.
+import argparse
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -20,6 +21,14 @@ P = Path(
 )
 Q = P / "revision_20260910"
 R = Q / "results"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--predictions-dir", type=Path, default=P / "data/single_frame_decoders/predictions"
+)
+args = parser.parse_args()
+prediction_file = args.predictions_dir / "complex_30_all_mse_eval_predictions.npy"
+if not prediction_file.is_file():
+    raise FileNotFoundError(prediction_file)
 tags = [
     "robust_seed2",
     "robust",
@@ -138,11 +147,9 @@ pd.DataFrame(pairrows).to_csv(R / "hmm_reliability_pairs.csv", index=False)
 pd.DataFrame(partrows).to_csv(R / "hmm_reliability_participants.csv", index=False)
 pd.DataFrame(statepairs).to_csv(R / "hmm_reliability_states.csv", index=False)
 truth = labels[0]
-pred = np.load(
-    P
-    / "data/lower_components_agreement_20260909/complex_30_agreement_accuracy_test_predictions.npy",
-    mmap_mode="r",
-)
+pred = np.load(prediction_file, mmap_mode="r")
+assert pred.shape == (2006, 1000, 12) and np.isfinite(pred).all()
+assert np.all(pred >= 0) and np.max(abs(pred.sum(2) - 1)) < 1e-5
 guess = pred.argmax(2)
 correct = guess == truth
 mse = ((pred - arrays[0]) ** 2).mean(2)
@@ -170,6 +177,8 @@ for name, mask in masks.items():
         ci_high=float(np.quantile(bs, 0.975)),
         mse=float(mn.sum() / num.sum()),
         training_majority_accuracy=float(((truth == majority) & mask).sum() / num.sum()),
+        window_frames=1,
+        selector="all_mse",
     )
     recalls = []
     for k in range(K):
@@ -275,6 +284,9 @@ pd.DataFrame(statistics).to_csv(R / "reliability_bootstrap_summary.csv", index=F
             "consensus_complete": True,
             "acquisition_evaluated": include_acq,
             "target": "robust_seed2",
+            "window_frames": 1,
+            "selector": "all_mse",
+            "prediction_path": str(prediction_file.resolve()),
             "all_frame_accuracy": float(correct.mean()),
             "updated_consensus": summary[-1],
             "decomposition": dec,

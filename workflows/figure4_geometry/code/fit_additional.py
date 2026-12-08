@@ -1,4 +1,4 @@
-"""Fit only the two missing geometric-coordinate counts with the existing recipe."""
+"""Fit one intermediate geometric-coordinate count with the shared decoder recipe."""
 
 from pathlib import Path
 import argparse
@@ -11,6 +11,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--condition", choices=list(ADDITIONS), required=True)
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--device", required=True)
+parser.add_argument("--window-frames", type=int, default=base.W)
 args = parser.parse_args()
 assert args.output.is_dir() and not (args.output / args.condition).exists()
 assert json.loads((args.output / "projection_validation.json").read_text())["status"] == "PASS"
@@ -25,15 +26,16 @@ sources = [
 before = [base.fingerprint(p) for p in sources]
 base.CONDITIONS.update(ADDITIONS)
 torch.set_num_threads(4)
-base.fit([args.condition], args.output, args.device)
+base.fit([args.condition], args.output, args.device, args.window_frames)
 assert before == [base.fingerprint(p) for p in sources]
 base.write_json(
     args.output / args.condition / "fitting_validation.json",
     dict(
         status="PASS",
         condition=args.condition,
-        complex_coordinates=2 * ADDITIONS[args.condition][1],
-        fitting_recipe="Unchanged direct_decoding.fit function",
+        real_coordinates=2 * ADDITIONS[args.condition][1],
+        window_frames=args.window_frames,
+        fitting_recipe="Shared direct_decoding.fit function with the requested window",
         sources=before,
         source_fingerprints_unchanged=True,
         device=args.device,

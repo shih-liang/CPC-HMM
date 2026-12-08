@@ -105,45 +105,22 @@ else:
     uc = torch.from_numpy(b["complex_vectors"]).to(dev)
     ur = torch.from_numpy(b["real_vectors"]).to(dev)
 del C, D
-geo = []
-for m in [10, 50, 200]:
-    vv = np.zeros((V, 50), dtype=np.complex64)
-    offset = 0
-    for hi, h in enumerate(["L", "R"]):
-        ph = np.loadtxt(E / f"eigenmodes_fs4_{h}.txt")
-        q, _ = np.linalg.qr(ph[:, :m], mode="reduced")
-        size = len(ph)
-        u = uc[offset : offset + size].cpu().numpy()
-        vv[offset : offset + size] = q @ (q.T @ u)
-        offset += size
-    geo.append(torch.from_numpy(vv).to(dev))
-combined = torch.cat([uc] + geo, dim=1)
 cp = np.lib.format.open_memmap(
     P / "data/cpca_scores.npy", mode="w+", dtype="complex64", shape=(4012, 1200, 50)
 )
 rp = np.lib.format.open_memmap(
     P / "data/real_pca_scores.npy", mode="w+", dtype="float32", shape=(4012, 1200, 100)
 )
-gs = [
-    np.lib.format.open_memmap(
-        P / f"data/geometry_scores_{m}.npy", mode="w+", dtype="complex64", shape=(4012, 1200, 50)
-    )
-    for m in [10, 50, 200]
-]
 for scan in range(4012):
     a = get(scan)
     z = analytic(a)
-    scores = (z @ combined).cpu().numpy()
+    scores = (z @ uc).cpu().numpy()
     cp[scan] = scores[:, :50]
     rp[scan] = (a @ ur).cpu().numpy()
-    for j, g in enumerate(gs):
-        g[scan] = scores[:, 50 * (j + 1) : 50 * (j + 2)]
     if scan % 100 == 0:
         print("projection scans", scan + 1, "seconds", round(time.time() - start), flush=True)
 cp.flush()
 rp.flush()
-for g in gs:
-    g.flush()
 meta = {
     "training": "REST1_LR only, 1003 participants",
     "hilbert": "FFT separately within each 1200-frame scan",
@@ -151,7 +128,6 @@ meta = {
     "vertices": V,
     "complex_components": 50,
     "real_components": 100,
-    "geometry_modes_per_hemisphere": [10, 50, 200],
     "seconds": time.time() - start,
     "device": str(dev),
 }

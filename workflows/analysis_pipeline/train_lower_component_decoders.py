@@ -1,7 +1,7 @@
-"""Fit CPC-count decoders with 50-frame windows and two checkpoint selectors.
+"""Fit single-frame CPC-count decoders selected by validation posterior MSE.
 
-Requires the archived training protocol JSON. Writes checkpoints and predictions.
-This historical training program executes on import.
+Uses the bundled training protocol JSON. Writes checkpoints and predictions.
+Run as a program; argument parsing and fitting execute at module level.
 """
 
 import os  # Public release: configurable data roots.
@@ -18,6 +18,9 @@ from torch import nn
 parser = argparse.ArgumentParser()
 parser.add_argument("--counts", required=True)
 parser.add_argument("--device", required=True)
+parser.add_argument(
+    "--output", type=Path, help="New decoder directory; contains predictions/ and results/"
+)
 args = parser.parse_args()
 P = Path(
     os.path.join(
@@ -25,8 +28,9 @@ P = Path(
         "wave_rsn_revision_20260906",
     )
 )
-R = P / "results/lower_components_agreement_20260909"
-D = P / "data/lower_components_agreement_20260909"
+output = args.output or P / "data/single_frame_decoders"
+R = output / "results"
+D = output / "predictions"
 D.mkdir(parents=True, exist_ok=True)
 R.mkdir(parents=True, exist_ok=True)
 protocol_path = R / "protocol.json"
@@ -44,7 +48,7 @@ S = 4012
 L = 1200
 F = 400
 K = 12
-W = 50
+W = 1
 batch = 1024
 tag = protocol["target"]
 train = np.arange(1003) * 4
@@ -53,7 +57,13 @@ test = np.sort(np.r_[train + 2, train + 3])
 ti = (train[:, None] * L + np.arange(100, 1100, 4)).ravel()
 vi = (val[:, None] * L + np.arange(100, 1100, 10)).ravel()
 ei = (test[:, None] * L + np.arange(100, 1100)).ravel()
-lags = torch.arange(-49, 1, device=dev)
+lags = torch.tensor([0], device=dev)
+if protocol["window_lags"] != [0] or protocol["selection_rules"] != [
+    "Lowest all-frame validation MSE"
+]:
+    raise ValueError(
+        "Output protocol does not describe single-frame, all-MSE decoding; use a fresh directory"
+    )
 alpha = np.load(P / f"data/hmm_alpha_{tag}.npy", mmap_mode="r")
 other = np.load(P / "data/hmm_alpha_robust.npy", mmap_mode="r")
 from scipy.optimize import linear_sum_assignment
@@ -94,9 +104,11 @@ class Decoder(nn.Module):
         return self.net(x)
 
 
-selectors = ["all_mse", "agreement_accuracy"]
+selectors = ["all_mse"]
 for count in counts:
     name = f"complex_{count}"
+    if (R / f"{name}_complete.json").exists() or (D / f"{name}_all_mse.pt").exists():
+        raise FileExistsError(f"Refusing to overwrite existing fit for {name}: {output}")
     started = time.time()
     z = np.zeros((S, L, F), dtype="float32")
     for ids in np.array_split(np.arange(S), 101):
@@ -181,6 +193,8 @@ for count in counts:
                             "target": tag,
                             "seed": seed,
                             "input_slots": F,
+                            "window_frames": W,
+                            "window_lags": [0],
                             "selection_rule": selector,
                             **record,
                         },
@@ -192,7 +206,7 @@ for count in counts:
                 local_mse = vmse
             if ia:
                 local_acc = agacc
-            bad = 0 if im or ia else bad + 1
+            bad = 0 if im else bad + 1
             if bad >= 4:
                 break
         print(
@@ -220,7 +234,7 @@ for count in counts:
         model = Decoder().to(dev)
         model.load_state_dict(ck["state_dict"])
         model.eval()
-        predfile = D / f"{name}_{selector}_test_predictions.npy"
+        predfile = D / f"{name}_{selector}_eval_predictions.npy"
         prediction = np.lib.format.open_memmap(
             predfile, mode="w+", dtype="float32", shape=(len(test), 1000, K)
         )
@@ -270,6 +284,8 @@ for count in counts:
                 "target",
                 "seed",
                 "input_slots",
+                "window_frames",
+                "window_lags",
                 "selection_rule",
                 "learning_rate",
                 "weight_decay",

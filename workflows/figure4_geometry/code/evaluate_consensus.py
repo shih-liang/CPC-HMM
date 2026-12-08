@@ -7,6 +7,7 @@ import csv
 import hashlib
 import json
 import numpy as np
+import torch
 
 SOURCE = Path(
     os.path.join(
@@ -15,18 +16,6 @@ SOURCE = Path(
     )
 )
 UPDATED = SOURCE / "revision_20260910"
-DECODERS = Path(
-    os.path.join(
-        os.environ.get("HCP_DERIVATIVES", "/configure/HCP_DERIVATIVES"),
-        "wave_geometry_decoder_20260918_01/results",
-    )
-)
-ADDITIONAL = Path(
-    os.path.join(
-        os.environ.get("HCP_DERIVATIVES", "/configure/HCP_DERIVATIVES"),
-        "wave_geometry_decoder_grid_20260918_01/results",
-    )
-)
 TAGS = [
     "robust_seed2",
     "robust",
@@ -66,7 +55,44 @@ def write_csv(path, rows):
         w.writerows(rows)
 
 
-def main(out):
+def checkpoint_metadata(path, coordinates, padded_cpc=False):
+    """Reject temporal-window or mismatched checkpoints before scoring their predictions."""
+    ck = torch.load(path, weights_only=True, map_location="cpu")
+    if ck.get("window_frames") != 1 or ck.get("window_lags") != [0]:
+        raise ValueError(
+            f"A single-frame checkpoint with explicit window metadata is required: {path}"
+        )
+    if ck.get("selection_rule") != "all_mse":
+        raise ValueError(f"Checkpoint must be selected by all-frame validation MSE: {path}")
+    slots = int(ck["input_slots"])
+    assert ck["state_dict"]["net.0.weight"].shape == (128, slots)
+    if padded_cpc:
+        assert slots == 400 and ck["component_count"] == coordinates
+        assert ck["feature_mean"].numel() == ck["feature_std"].numel() == slots
+        inactive = torch.ones(slots, dtype=torch.bool)
+        inactive[:coordinates] = inactive[200 : 200 + coordinates] = False
+        assert torch.all(ck["feature_mean"][inactive] == 0)
+        assert torch.all(ck["feature_std"][inactive] == 1)
+    else:
+        assert slots == 400 and ck["real_coordinates"] == coordinates
+        assert ck["feature_type"] == "real_geometric" and ck["imaginary_features"] == 0
+        assert ck["feature_mean"].numel() == ck["feature_std"].numel() == coordinates
+    return {k: v for k, v in ck.items() if k not in ["state_dict", "feature_mean", "feature_std"]}
+
+
+def main(out, decoder_root, cpc30_predictions, cpc30_checkpoint):
+    folders = {name: decoder_root / name for name in CONDITIONS}
+    checkpoints = {name: folder / "selected.pt" for name, folder in folders.items()}
+    selections = []
+    for name, folder in folders.items():
+        complete = json.loads((folder / "complete.json").read_text())
+        assert complete["status"] == "PASS"
+        selected = checkpoint_metadata(checkpoints[name], 2 * CONDITIONS[name])
+        assert complete["selection"] == selected
+        selections.append(selected)
+    cpc_selection = checkpoint_metadata(cpc30_checkpoint, 30, padded_cpc=True)
+    # Fit programs save each prediction array beside its selected checkpoint.
+    assert cpc30_predictions.parent.resolve() == cpc30_checkpoint.parent.resolve()
     export = out / "export"
     export.mkdir(parents=True)
     private = out / "participant_metrics"
@@ -76,21 +102,8 @@ def main(out):
         / f"data/hmm_alpha_{tag}.npy"
         for tag in TAGS
     ]
-    folders = {
-        name: (ADDITIONAL if name in ["geo100", "geo150"] else DECODERS) / name
-        for name in CONDITIONS
-    }
     prediction_paths = {name: folder / "test_predictions.npy" for name, folder in folders.items()}
-    for folder in folders.values():
-        assert json.loads((folder / "complete.json").read_text())["status"] == "PASS"
-    for name in ["geo100", "geo150"]:
-        assert (
-            json.loads((folders[name] / "fitting_validation.json").read_text())["status"] == "PASS"
-        )
-    prediction_paths["archived_cpc30"] = (
-        SOURCE
-        / "data/lower_components_agreement_20260909/complex_30_agreement_accuracy_test_predictions.npy"
-    )
+    prediction_paths["cpc30"] = cpc30_predictions
     mapping_path = UPDATED / "results/updated_hmm_mappings.json"
     mask_path = UPDATED / "data/updated_consensus_masks.npz"
     metric_paths = [folder / "scan_metrics.csv" for folder in folders.values()]
@@ -98,7 +111,8 @@ def main(out):
         posterior_paths
         + list(prediction_paths.values())
         + metric_paths
-        + [mapping_path, mask_path]
+        + list(checkpoints.values())
+        + [mapping_path, mask_path, cpc30_checkpoint]
     )
     before = [fingerprint(p) for p in paths]
     mappings = json.loads(mapping_path.read_text())
@@ -162,9 +176,11 @@ def main(out):
             pooled_accuracy=float(hits.sum() / counts.sum()),
             pooled_ci_low=float(pooled_ci[0]),
             pooled_ci_high=float(pooled_ci[1]),
-            balanced_accuracy=float(np.nanmean(np.divide(
-                np.diag(cf), cf.sum(1), out=np.full(K, np.nan), where=cf.sum(1) > 0
-            ))),
+            balanced_accuracy=float(
+                np.nanmean(
+                    np.divide(np.diag(cf), cf.sum(1), out=np.full(K, np.nan), where=cf.sum(1) > 0)
+                )
+            ),
             present_states=int((cf.sum(1) > 0).sum()),
         )
         write_csv(
@@ -179,16 +195,18 @@ def main(out):
                 for i in range(N)
             ],
         )
-        if name == "archived_cpc30":
+        if name == "cpc30":
             benchmark = row
         else:
             row.update(
-                representation="geometry",
-                complex_coordinates=2 * CONDITIONS[name],
+                representation="real_geometric",
+                real_coordinates=2 * CONDITIONS[name],
                 modes_per_hemisphere=CONDITIONS[name],
             )
             with (folders[name] / "scan_metrics.csv").open() as f:
                 metrics = list(csv.DictReader(f))
+            if metrics and "scope" in metrics[0]:
+                metrics = [r for r in metrics if r["scope"] == "all_frames"]
             assert np.array_equal([int(r["scan"]) for r in metrics], TEST)
             all_frame_accuracy = sum(int(r["correct"]) for r in metrics) / sum(
                 int(r["frames"]) for r in metrics
@@ -214,20 +232,12 @@ def main(out):
     assert before == [fingerprint(p) for p in paths]
     write_csv(export / "direct_decoding_summary.csv", rows)
     write_csv(export / "consensus_state_metrics.csv", state_rows)
-    write_csv(export / "archived_CPC30_consensus_verification.csv", [benchmark])
+    write_csv(export / "CPC30_consensus_verification.csv", [benchmark])
     histories = []
-    selections = []
-    fitting_checks = []
     for name, folder in folders.items():
         with (folder / "validation_history.csv").open() as f:
             histories.extend(csv.DictReader(f))
-        selections.append(json.loads((folder / "complete.json").read_text())["selection"])
-        if name in ["geo100", "geo150"]:
-            fitting_checks.append(json.loads((folder / "fitting_validation.json").read_text()))
     write_csv(export / "grid_validation_histories.csv", histories)
-    (export / "additional_fitting_validation.json").write_text(
-        json.dumps(fitting_checks, indent=2) + "\n"
-    )
     validation = dict(
         status="PASS",
         sources=before,
@@ -237,6 +247,9 @@ def main(out):
         training_derived_mappings={t: mappings[t] for t in TAGS},
         definition="All six aligned posterior argmax labels identical at the evaluated frame",
         archived_mask_exact_match=True,
+        reconstructed_consensus_matches_saved=True,
+        feature_type="real_geometric",
+        imaginary_features=0,
         scans_exact_match=True,
         frames=int(common.sum()),
         total_evaluation_frames=truth.size,
@@ -247,14 +260,18 @@ def main(out):
         probability_sum_max_errors=probability_errors,
         all_frame_replay_max_errors=all_frame_errors,
         selected_checkpoints=selections,
+        CPC30_selected_checkpoint=cpc_selection,
+        window_frames=1,
+        window_lags=[0],
+        selection_rule="all_mse",
         CPC30_pooled_accuracy=benchmark["pooled_accuracy"],
         displayed_conditions=list(CONDITIONS),
         displayed_estimator="Participant mean of available run-specific consensus accuracies; unsupported runs omitted",
         plot_error_bars="Between-participant SD",
         bootstrap="2000 participant resamples; both runs together; seed 20260918",
-        models_refitted=False,
-        newly_fitted_conditions=["geo100", "geo150"],
-        reused_conditions=["geo15", "geo50", "geo200"],
+        models_refitted=True,
+        newly_fitted_conditions=list(CONDITIONS),
+        reused_conditions=[],
         consensus_used_for_training=False,
         family_dependence_controlled=False,
     )
@@ -274,4 +291,8 @@ def main(out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
-    main(parser.parse_args().output)
+    parser.add_argument("--decoder-root", type=Path, required=True)
+    parser.add_argument("--cpc30-predictions", type=Path, required=True)
+    parser.add_argument("--cpc30-checkpoint", type=Path, required=True)
+    args = parser.parse_args()
+    main(args.output, args.decoder_root, args.cpc30_predictions, args.cpc30_checkpoint)
