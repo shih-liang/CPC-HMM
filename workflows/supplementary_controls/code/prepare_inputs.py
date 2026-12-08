@@ -1,4 +1,4 @@
-"""Collect current fit-reproducibility, consensus-confusion and difference controls."""
+"""Collect temporal-context, HMM reproducibility, confusion and difference controls."""
 
 import argparse
 from pathlib import Path
@@ -6,11 +6,10 @@ import shutil
 
 
 def main(args):
-    sources = [
-        (args.revision / "results" / name, name)
-        for name in ["cpca_acquisition_subspaces.csv", "hmm_reliability_pairs.csv"]
-    ]
-    sources.append((args.figure2 / "consensus_confusion.csv", "consensus_confusion.csv"))
+    sources = [(args.revision / "results/hmm_reliability_pairs.csv", "hmm_reliability_pairs.csv")]
+    sources.extend(
+        (args.figure2 / name, name) for name in ["window_accuracy.csv", "consensus_confusion.csv"]
+    )
     sources.extend(
         (args.figure3 / name, name)
         for name in ["displacement_plot_inputs.npz", "violin_statistics.csv"]

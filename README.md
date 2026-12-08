@@ -154,9 +154,11 @@ Follow the commands in [ANALYSIS.md](docs/ANALYSIS.md):
 | 4 | Individual and cumulative geometric contributions to CPCs, real BOLD reconstruction, decoding with 30/100/200/300/400 bilateral real geometric coefficients |
 | Supplementary 1 | Spatial amplitude and phase for CPC1–30 |
 | Supplementary 2–3 | ICA50/HMM12 descriptions, instantaneous CPC–ICA correspondence and observed BOLD maps grouped by HMM versus CPC-decoded labels |
-| Supplementary 4 | CPC/HMM fit reproducibility, six-fit confusion and consecutive-frame CPC differences |
+| Supplementary 4 | Temporal-context controls, HMM fit reproducibility, six-fit confusion and consecutive-frame CPC differences |
 
 Not every possible transition must occur. Unobserved transitions or unsupported estimates remain missing rather than being assigned a result. Structural and numerical checks validate dimensions, ordering, probability normalization and internal consistency; no historical accuracy or event count is an acceptance criterion.
+
+Main Figure 2f shows CPC30 subspace overlap across acquisition pairs. The temporal-context comparison is in Supplementary Figure 4a.
 
 The additional temporal-context experiment fits windows of 3, 5, 10, 20 and 50 frames ending at the target frame. Each has a repeated-current-frame control with the same architecture; both one-frame references reuse the main CPC30 checkpoint. Amplitude-only and phase-only decoders are trained separately. These controls reconstruct the current state, not a future transition. See [the control protocol](workflows/decoding_controls/README.md) and [analysis commands](docs/ANALYSIS.md#figure-2).
 

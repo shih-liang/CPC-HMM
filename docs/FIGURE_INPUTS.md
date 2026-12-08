@@ -10,7 +10,7 @@ Panel d uses `cpca_cumulative_variance_distribution.csv` and `cpca_component_var
 
 ## Main Fig. 2
 
-Directory: `workflows/main_results_figures_v4/`. Needs state profiles, single-frame accuracy, all-frame `confusion.csv`, `window_accuracy.csv`, `feature_accuracy.csv` and the fixed example. Example outputs, accuracy-versus-count and confusion must come from the same single-frame decoder series selected by all-frame validation MSE. The renderer rejects missing or incompatible window metadata. `consensus_confusion.csv` is a separate output retained for Supplementary Figure 4.
+Directory: `workflows/main_results_figures_v4/`. Needs state profiles, single-frame accuracy, all-frame `confusion.csv`, `cpca_acquisition_subspaces.csv`, `feature_accuracy.csv` and the fixed example. Panel f shows the CPC30 subspace overlap across acquisition pairs; the temporal-context curve is in Supplementary Figure 4a. Example outputs, accuracy-versus-count and confusion must come from the same single-frame decoder series selected by all-frame validation MSE. The renderer rejects missing or incompatible window metadata. `consensus_confusion.csv` is a separate output retained for Supplementary Figure 4.
 
 ## Main Fig. 3
 
@@ -43,7 +43,7 @@ The instantaneous ICA example also needs `linear_model.npz` and `participant_res
 
 ## Supplementary Fig. 4
 
-Directory: `workflows/supplementary_controls/`. Its preparation script copies `cpca_acquisition_subspaces.csv`, `hmm_reliability_pairs.csv`, `consensus_confusion.csv`, `displacement_plot_inputs.npz` and `violin_statistics.csv` from the current shared analyses and Figure 2/3 sources. It performs no new model fitting.
+Directory: `workflows/supplementary_controls/`. Its preparation script copies `window_accuracy.csv`, `hmm_reliability_pairs.csv`, `consensus_confusion.csv`, `displacement_plot_inputs.npz` and `violin_statistics.csv` from the current shared analyses and Figure 2/3 sources. It performs no new model fitting.
 
 ## Data roots
 

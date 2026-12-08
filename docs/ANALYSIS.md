@@ -65,7 +65,7 @@ python workflows/main_results_figures_v4/code/plot_figures.py
 
 The same `--predictions-dir` may be supplied to each program (default `BASE/data/single_frame_decoders/predictions`). It contains the CPC30 checkpoint and all seven CPC-count prediction arrays. Use the same directory throughout. Jobs can be split across devices using disjoint `--jobs` lists; existing fit directories, including partial attempts, are preserved. The [control protocol](../workflows/decoding_controls/README.md) specifies the shared training budget and the difference between history and repeated-frame inputs.
 
-`aggregate.py` generates amplitude/phase profiles, all-frame `confusion.csv` and separate `consensus_confusion.csv`. `add_comparisons.py` generates component-count accuracies. `summarize.py` recomputes control accuracies from their saved test labels. `prepare_inputs.py` collects these tables and generates the fixed example from scan 2, frames 300–499; it does not select a new example based on accuracy. Main panel e uses all frames; the six-fit confusion matrix is shown only in Supplementary Figure 4.
+`aggregate.py` generates amplitude/phase profiles, all-frame `confusion.csv` and separate `consensus_confusion.csv`. `add_comparisons.py` generates component-count accuracies. `summarize.py` recomputes control accuracies from their saved test labels. `prepare_inputs.py` collects these tables and generates the fixed example from scan 2, frames 300–499; it does not select a new example based on accuracy. Main panel e uses all frames; panel f shows CPC30 subspace overlap across acquisition pairs, with their mean and SD. The temporal-context curve and six-fit confusion matrix are shown in Supplementary Figure 4a,c.
 
 Component-count accuracy averages available run accuracies within each participant. Window/feature tables pool eligible frames within each participant before averaging participants; the displayed all-frame estimates are identical under these two aggregations because each run contributes 1,000 frames. Error bars show between-participant SD. The six-fit subset is selected using HMM agreement and is not representative of all evaluation frames.
 
@@ -123,7 +123,7 @@ Also copy Figure 2's `state_profiles.npz`, the cortical geometry NPZ, and the re
 
 ## Supplementary Figure 4
 
-Reproducibility, consensus confusion and consecutive-frame differences are retained as complementary controls:
+Temporal context, HMM reproducibility, consensus confusion and consecutive-frame differences are retained as complementary controls:
 
 ```bash
 python workflows/supplementary_controls/code/prepare_inputs.py \
@@ -134,7 +134,7 @@ python workflows/supplementary_controls/code/prepare_inputs.py \
 python workflows/supplementary_controls/code/plot_controls.py
 ```
 
-CPC subspace overlap and matched HMM assignment disagreement evaluate different output spaces and are not interchangeable accuracy measures. The difference distributions use participant weighting; boxes show quartiles, lines medians, diamonds means, and whiskers the most extreme observed values within 1.5×IQR.
+CPC subspace overlap in main Figure 2f and matched HMM assignment disagreement in Supplementary Figure 4b evaluate different output spaces and are not interchangeable accuracy measures. The difference distributions use participant weighting; boxes show quartiles, lines medians, diamonds means, and whiskers the most extreme observed values within 1.5×IQR.
 
 ## Verification scope
 

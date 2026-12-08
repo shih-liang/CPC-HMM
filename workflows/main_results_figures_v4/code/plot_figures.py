@@ -303,46 +303,34 @@ def figure2():
     cb.ax.tick_params(labelsize=5)
     cb.set_label("", fontsize=5.1, labelpad=1)
 
-    heading(fig, "f", "Temporal context", 0.560, 0.260, size=7.7)
-    rows = read("window_accuracy.csv")
+    heading(fig, "f", "Subspace overlap", 0.560, 0.260, size=7.7)
+    rows = [r for r in read("cpca_acquisition_subspaces.csv") if r["n_components"] == "30"]
+    values = 100 * np.array([float(r["mean_squared_subspace_overlap"]) for r in rows])
     ax = fig.add_axes([0.603, 0.066, 0.151, 0.145])
-    windows = [1, 3, 5, 10, 20, 50]
-    for method, label, color, marker in [
-        ("history", "History", BLUE, "o"),
-        ("repeat", "Repeated frame", ORANGE, "s"),
-    ]:
-        selected = [one(rows, method=method, window_frames=w, subset="all") for w in windows]
-        ax.errorbar(
-            np.arange(6) + (-0.065 if method == "history" else 0.065),
-            [100 * float(r["participant_mean"]) for r in selected],
-            yerr=[100 * float(r["participant_sd"]) for r in selected],
-            fmt=marker + "-",
-            ms=2.1,
-            color=color,
-            lw=0.8,
-            elinewidth=0.55,
-            capsize=1.2,
-            label=label,
-        )
+    ax.scatter(np.linspace(-0.2, 0.2, len(values)), values, s=12, color=BLUE, zorder=3)
+    ax.errorbar(
+        0.6,
+        values.mean(),
+        yerr=values.std(ddof=1),
+        fmt="D",
+        color=DARK,
+        ms=3,
+        elinewidth=0.8,
+        capsize=2,
+    )
+    ax.axhline(100, ls=":", color="#777777", lw=0.6)
     ax.set(
-        xticks=np.arange(6),
-        xticklabels=windows,
-        xlabel="Window (frames)",
-        ylabel="Accuracy (%)",
-        ylim=(40, 85),
-        yticks=[40, 60, 80],
+        xticks=[0, 0.6],
+        xticklabels=["Pairs", "Mean"],
+        xlabel=f"{len(values)} acquisition pairs",
+        ylabel="Subspace overlap (%)",
+        xlim=(-0.4, 0.85),
+        ylim=(0, 105),
+        yticks=[0, 25, 50, 75, 100],
     )
     ax.tick_params(labelsize=5.2)
     ax.xaxis.label.set_size(6)
     ax.yaxis.label.set_size(6)
-    ax.legend(
-        loc="lower right",
-        frameon=False,
-        fontsize=4.9,
-        handlelength=1.1,
-        handletextpad=0.3,
-        borderaxespad=0.1,
-    )
 
     heading(fig, "g", "Amplitude and phase", 0.792, 0.260, size=7.0)
     rows = read("feature_accuracy.csv")

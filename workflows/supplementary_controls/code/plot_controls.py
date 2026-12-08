@@ -1,4 +1,4 @@
-"""Retain the reproducibility and displacement panels moved from the main text."""
+"""Plot temporal-context, HMM reproducibility, confusion and difference controls."""
 
 from pathlib import Path
 import csv
@@ -45,51 +45,70 @@ def heading(x, y, letter, title):
     fig.text(x + 0.035, y, title, weight="bold", fontsize=8)
 
 
-heading(0.065, 0.955, "a", "CPC subspace reproducibility")
-heading(0.555, 0.955, "b", "HMM initialization sensitivity")
-for x, method, rows, key, color in [
-    (
-        0.14,
-        "CPC30",
-        [r for r in read("cpca_acquisition_subspaces.csv") if r["n_components"] == "30"],
-        "mean_squared_subspace_overlap",
-        BLUE,
-    ),
-    (
-        0.66,
-        "HMM",
-        [r for r in read("hmm_reliability_pairs.csv") if r["comparison"] == "initialization"],
-        "argmax_agreement",
-        ORANGE,
-    ),
+heading(0.065, 0.955, "a", "Temporal context")
+rows = read("window_accuracy.csv")
+a = fig.add_axes([0.14, 0.64, 0.245, 0.265])
+windows = [1, 3, 5, 10, 20, 50]
+for method, label, color, marker in [
+    ("history", "History", BLUE, "o"),
+    ("repeat", "Repeated frame", ORANGE, "s"),
 ]:
-    values = 100 * np.array([float(r[key]) for r in rows])
-    if method == "HMM":
-        values = 100 - values
-    a = fig.add_axes([x, 0.64, 0.245, 0.265])
-    a.scatter(np.linspace(-0.2, 0.2, len(values)), values, s=17, color=color, zorder=3)
-    a.errorbar(0.6, values.mean(), yerr=values.std(ddof=1), fmt="D", color=DARK, ms=4, capsize=3)
-    a.set(
-        xticks=[0, 0.6],
-        xticklabels=["Pairs", "Mean"],
-        xlim=(-0.4, 0.85),
-        ylim=(0, 105),
-        ylabel="Subspace overlap (%)" if method == "CPC30" else "Different state assignments (%)",
-        xlabel=f"{len(values)} acquisition pairs"
-        if method == "CPC30"
-        else f"{len(values)} initialization pairs",
+    selected = []
+    for window in windows:
+        matches = [
+            r
+            for r in rows
+            if r["method"] == method and int(r["window_frames"]) == window and r["subset"] == "all"
+        ]
+        if len(matches) != 1:
+            raise ValueError(f"Expected one all-frame accuracy for {method}, window {window}")
+        selected.append(matches[0])
+    a.errorbar(
+        np.arange(len(windows)) + (-0.065 if method == "history" else 0.065),
+        [100 * float(r["participant_mean"]) for r in selected],
+        yerr=[100 * float(r["participant_sd"]) for r in selected],
+        fmt=marker + "-",
+        ms=3,
+        color=color,
+        lw=1,
+        elinewidth=0.7,
+        capsize=2,
+        label=label,
     )
-    a.axhline(100 if method == "CPC30" else 50, ls=":", color="#777777", lw=0.6)
-    if method == "HMM":
-        k = int(values.argmax())
-        a.annotate(
-            f"{values[k]:.1f}%",
-            xy=(np.linspace(-0.2, 0.2, len(values))[k], values[k]),
-            xytext=(0.15, 0.86),
-            textcoords="axes fraction",
-            fontsize=7,
-            arrowprops={"arrowstyle": "-", "lw": 0.7, "color": DARK},
-        )
+a.set(
+    xticks=np.arange(len(windows)),
+    xticklabels=windows,
+    xlabel="Window (frames)",
+    ylabel="Accuracy (%)",
+    ylim=(40, 85),
+    yticks=[40, 60, 80],
+)
+a.legend(loc="lower right", frameon=False, fontsize=6, handlelength=1.4)
+
+heading(0.555, 0.955, "b", "HMM initialization sensitivity")
+rows = [r for r in read("hmm_reliability_pairs.csv") if r["comparison"] == "initialization"]
+values = 100 * (1 - np.array([float(r["argmax_agreement"]) for r in rows]))
+a = fig.add_axes([0.66, 0.64, 0.245, 0.265])
+a.scatter(np.linspace(-0.2, 0.2, len(values)), values, s=17, color=ORANGE, zorder=3)
+a.errorbar(0.6, values.mean(), yerr=values.std(ddof=1), fmt="D", color=DARK, ms=4, capsize=3)
+a.set(
+    xticks=[0, 0.6],
+    xticklabels=["Pairs", "Mean"],
+    xlim=(-0.4, 0.85),
+    ylim=(0, 105),
+    ylabel="Different state assignments (%)",
+    xlabel=f"{len(values)} initialization pairs",
+)
+a.axhline(50, ls=":", color="#777777", lw=0.6)
+k = int(values.argmax())
+a.annotate(
+    f"{values[k]:.1f}%",
+    xy=(np.linspace(-0.2, 0.2, len(values))[k], values[k]),
+    xytext=(0.15, 0.86),
+    textcoords="axes fraction",
+    fontsize=7,
+    arrowprops={"arrowstyle": "-", "lw": 0.7, "color": DARK},
+)
 
 heading(0.065, 0.485, "c", "Confusion on six-fit agreement frames")
 rows = read("consensus_confusion.csv")
